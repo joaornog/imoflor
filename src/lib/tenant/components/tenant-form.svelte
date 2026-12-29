@@ -1,17 +1,16 @@
 <script lang="ts">
-	import { Button, buttonVariants } from '@/shared/components/ui/button';
-	import { Calendar } from '@/shared/components/ui/calendar';
+	import DatePicker from '@/shared/components/date-picker.svelte';
+	import DatePickerDrilldown from '@/shared/components/date-picker-drilldown.svelte';
+	import { Button } from '@/shared/components/ui/button';
 	import * as Field from '@/shared/components/ui/field';
 	import { Input } from '@/shared/components/ui/input';
-	import * as Popover from '@/shared/components/ui/popover';
 	import * as Select from '@/shared/components/ui/select';
 	import { Separator } from '@/shared/components/ui/separator';
 	import * as Sheet from '@/shared/components/ui/sheet';
 	import { Spinner } from '@/shared/components/ui/spinner';
 	import type { Gender, MaritalStatus } from '@/shared/types';
 	import { genderOptions, maritalStatusOptions } from '@/shared/types';
-	import { cn, dateLabel, isInvalid, parsePlainDate, toPlainDateString } from '@/shared/utils';
-	import { CalendarIcon } from 'lucide-svelte';
+	import { isInvalid } from '@/shared/utils';
 	import { untrack } from 'svelte';
 	import { tenantSchema } from '../schemas';
 	import { toastError, toastSuccess } from '@/shared/toast';
@@ -161,30 +160,31 @@
 						<Field.Field data-invalid={isInvalid(form.fields.birth_date.issues())}>
 							<Field.FieldLabel for="birth_date">Birth Date</Field.FieldLabel>
 							<Field.FieldContent>
-								<Popover.Root>
-									<Popover.Trigger
-										id="birth_date"
-										class={cn(
-											buttonVariants({ variant: 'outline' }),
-											'w-full justify-start pl-4 text-left font-normal',
-											!form.fields.birth_date.value() && 'text-muted-foreground'
-										)}
-									>
-										{dateLabel(parsePlainDate(form.fields.birth_date.value()))}
-										<CalendarIcon class="ml-auto h-4 w-4 opacity-50" />
-									</Popover.Trigger>
-									<Popover.Content class="w-auto p-0" side="top">
-										<Calendar
-											type="single"
-											value={parsePlainDate(form.fields.birth_date.value())}
-											onValueChange={(v) => {
-												form.fields.birth_date.set(toPlainDateString(v));
-											}}
-										/>
-									</Popover.Content>
-								</Popover.Root>
+								<DatePicker
+									id="birth_date"
+									value={form.fields.birth_date.value()}
+									aria-invalid={isInvalid(form.fields.birth_date.issues())}
+									onValueChange={(v) => form.fields.birth_date.set(v)}
+								/>
 								<input hidden {...form.fields.birth_date.as('text')} />
 								<Field.FieldError errors={form.fields.birth_date.issues()} />
+							</Field.FieldContent>
+						</Field.Field>
+					</div>
+
+					<!-- TEMP: compare the drill-down date picker variant; edits the same birth date. -->
+					<div class="grid grid-cols-2 items-start gap-x-4">
+						<div></div>
+						<Field.Field data-invalid={isInvalid(form.fields.birth_date.issues())}>
+							<Field.FieldLabel for="birth_date_drilldown">Birth Date (drill-down)</Field.FieldLabel
+							>
+							<Field.FieldContent>
+								<DatePickerDrilldown
+									id="birth_date_drilldown"
+									value={form.fields.birth_date.value()}
+									aria-invalid={isInvalid(form.fields.birth_date.issues())}
+									onValueChange={(v) => form.fields.birth_date.set(v)}
+								/>
 							</Field.FieldContent>
 						</Field.Field>
 					</div>
@@ -201,28 +201,12 @@
 						<Field.Field data-invalid={isInvalid(form.fields.id_expiration_date.issues())}>
 							<Field.FieldLabel for="id_expiration_date">ID Expiration Date</Field.FieldLabel>
 							<Field.FieldContent>
-								<Popover.Root>
-									<Popover.Trigger
-										id="id_expiration_date"
-										class={cn(
-											buttonVariants({ variant: 'outline' }),
-											'w-full justify-start pl-4 text-left font-normal',
-											!form.fields.id_expiration_date.value() && 'text-muted-foreground'
-										)}
-									>
-										{dateLabel(parsePlainDate(form.fields.id_expiration_date.value()))}
-										<CalendarIcon class="ml-auto h-4 w-4 opacity-50" />
-									</Popover.Trigger>
-									<Popover.Content class="w-auto p-0" side="top">
-										<Calendar
-											type="single"
-											value={parsePlainDate(form.fields.id_expiration_date.value())}
-											onValueChange={(v) => {
-												form.fields.id_expiration_date.set(toPlainDateString(v));
-											}}
-										/>
-									</Popover.Content>
-								</Popover.Root>
+								<DatePicker
+									id="id_expiration_date"
+									value={form.fields.id_expiration_date.value()}
+									aria-invalid={isInvalid(form.fields.id_expiration_date.issues())}
+									onValueChange={(v) => form.fields.id_expiration_date.set(v)}
+								/>
 								<input hidden {...form.fields.id_expiration_date.as('text')} />
 								<Field.FieldError errors={form.fields.id_expiration_date.issues()} />
 							</Field.FieldContent>
