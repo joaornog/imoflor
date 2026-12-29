@@ -362,7 +362,11 @@
 				grids the exact same size, so the popover doesn't jump between views.
 				-->
 				<div class="relative">
-					<div bind:this={daysView} class={cn(view !== 'days' && 'invisible')}>
+					<!-- transition-none: buttons animate `visibility`, so they'd linger over the grids. -->
+					<div
+						bind:this={daysView}
+						class={cn(view !== 'days' && 'invisible [&_*]:transition-none')}
+					>
 						<CalendarPrimitive.Root
 							type="single"
 							value={selected}
