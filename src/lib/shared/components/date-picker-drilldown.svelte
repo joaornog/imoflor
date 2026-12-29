@@ -44,6 +44,25 @@
 	}
 
 	const currentYear = today(getLocalTimeZone()).year;
+	type View = 'days' | 'months' | 'years';
+	const LOCALE = 'en-US';
+	const todayDate = today(getLocalTimeZone());
+	const headingFormatter = new DateFormatter(LOCALE, { month: 'long', year: 'numeric' });
+	const monthFormatter = new DateFormatter(LOCALE, { month: 'short' });
+	const monthNames = Array.from({ length: 12 }, (_, i) =>
+		monthFormatter.format(new Date(2000, i, 1))
+	);
+	const SEPARATOR = /[/\-. ]/;
+	/** D/M/YYYY with any `SEPARATOR` between the parts. */
+	const SEPARATED_DATE = new RegExp(
+		`^(\\d{1,2})${SEPARATOR.source}(\\d{1,2})${SEPARATOR.source}(\\d{4})$`
+	);
+	/** DDMMYYYY with no separators. */
+	const COMPACT_DATE = /^(\d{2})(\d{2})(\d{4})$/;
+	/** YYYY-MM-DD, e.g. a pasted ISO date. */
+	const ISO_DATE = /^(\d{4})-(\d{2})-(\d{2})$/;
+	const DIGIT = /\d/;
+	const NON_DIGITS = /\D/g;
 
 	let {
 		value = $bindable(),
@@ -69,16 +88,6 @@
 	const selected = $derived(parsePlainDate(value));
 	const firstYear = $derived(minValue?.year ?? startYear);
 	const lastYear = $derived(maxValue?.year ?? endYear);
-
-	type View = 'days' | 'months' | 'years';
-	const LOCALE = 'en-US';
-	const GRID_COLUMNS = 3;
-	const todayDate = today(getLocalTimeZone());
-	const headingFormatter = new DateFormatter(LOCALE, { month: 'long', year: 'numeric' });
-	const monthFormatter = new DateFormatter(LOCALE, { month: 'short' });
-	const monthNames = Array.from({ length: 12 }, (_, i) =>
-		monthFormatter.format(new Date(2000, i, 1))
-	);
 
 	// Which body the popover shows; always starts on the days.
 	let view = $state<View>('days');
@@ -143,23 +152,6 @@
 		showView('days');
 	}
 
-	/** Arrow-key navigation between the cells of the year/month grids. */
-	function handleGridKeydown(e: KeyboardEvent & { currentTarget: HTMLElement }) {
-		const offsets: Record<string, number> = {
-			ArrowLeft: -1,
-			ArrowRight: 1,
-			ArrowUp: -GRID_COLUMNS,
-			ArrowDown: GRID_COLUMNS,
-		};
-		const offset = offsets[e.key];
-		if (!offset) return;
-		e.preventDefault();
-		const cells = [...e.currentTarget.querySelectorAll('button')];
-		const index = cells.indexOf(document.activeElement as HTMLButtonElement);
-		const target = cells[index + offset];
-		if (index !== -1 && target && !target.disabled) target.focus();
-	}
-
 	function gridCellClass(isSelected: boolean, isCurrent: boolean, muted = false) {
 		return cn(
 			'h-full w-full rounded-(--cell-radius) font-normal',
@@ -187,8 +179,7 @@
 	 */
 	function parseInput(text: string): CalendarDate | undefined {
 		const t = text.trim();
-		const match =
-			t.match(/^(\d{1,2})[/\-. ](\d{1,2})[/\-. ](\d{4})$/) ?? t.match(/^(\d{2})(\d{2})(\d{4})$/);
+		const match = t.match(SEPARATED_DATE) ?? t.match(COMPACT_DATE);
 		if (!match) return undefined;
 
 		const [day, month, year] = match.slice(1).map(Number);
@@ -198,8 +189,6 @@
 		if (day > firstOfMonth.calendar.getDaysInMonth(firstOfMonth)) return undefined;
 		return firstOfMonth.set({ day });
 	}
-
-	const SEPARATOR = /[/\-. ]/;
 
 	/**
 	 * Lay out up to 8 digits as DD/MM/YYYY. With `trailing`, a slash is also added right after a
@@ -219,7 +208,7 @@
 		if (count === 0) return 0;
 		let seen = 0;
 		for (let i = 0; i < masked.length; i++) {
-			if (/\d/.test(masked[i]) && ++seen === count) return i + 1;
+			if (DIGIT.test(masked[i]) && ++seen === count) return i + 1;
 		}
 		return masked.length;
 	}
@@ -235,15 +224,15 @@
 		data: string | null
 	): { text: string; caret: number } {
 		// A pasted ISO date (YYYY-MM-DD) is converted rather than mangled.
-		const iso = raw.trim().match(/^(\d{4})-(\d{2})-(\d{2})$/);
+		const iso = raw.trim().match(ISO_DATE);
 		if (iso) {
 			const text = `${iso[3]}/${iso[2]}/${iso[1]}`;
 			return { text, caret: text.length };
 		}
 
 		const inserting = inputType.startsWith('insert');
-		let digits = raw.replace(/\D/g, '');
-		let before = raw.slice(0, caret).replace(/\D/g, '').length;
+		let digits = raw.replace(NON_DIGITS, '');
+		let before = raw.slice(0, caret).replace(NON_DIGITS, '').length;
 
 		// Typing a separator after a single-digit day or month pads it: "1/" -> "01/".
 		if (inserting && data != null && SEPARATOR.test(data) && (before === 1 || before === 3)) {
@@ -296,7 +285,6 @@
 		}
 	}
 
-	/** On blur/Enter: normalise valid input, or revert invalid input to the last valid date. */
 	function normalise() {
 		text = formatInput(selected);
 	}
@@ -348,25 +336,14 @@
 				align="start"
 				avoidCollisions={false}
 				onEscapeKeydown={(e) => {
-					// Escape steps back to the days before it closes the popover.
 					if (view !== 'days') {
 						e.preventDefault();
 						showView('days');
 					}
 				}}
 			>
-				<!--
-				The days calendar stays mounted (only hidden) while the year/month grids are shown on top
-				of it: a newly mounted bits-ui Calendar resets its placeholder to the selected value, which
-				would throw away the year and month just picked. Keeping it in the layout also gives the
-				grids the exact same size, so the popover doesn't jump between views.
-				-->
 				<div class="relative">
-					<!-- transition-none: buttons animate `visibility`, so they'd linger over the grids. -->
-					<div
-						bind:this={daysView}
-						class={cn(view !== 'days' && 'invisible [&_*]:transition-none')}
-					>
+					<div bind:this={daysView} class={cn(view !== 'days' && 'invisible **:transition-none')}>
 						<CalendarPrimitive.Root
 							type="single"
 							value={selected}
@@ -459,7 +436,6 @@
 									</Button>
 								</Cal.Nav>
 								<Cal.Month class="flex-1">
-									<!-- Same layout as Cal.Header, which can't be used outside the bits-ui calendar. -->
 									<div
 										class="flex h-(--cell-size) w-full items-center justify-center text-sm font-medium"
 									>
@@ -480,12 +456,7 @@
 											</Button>
 										{/if}
 									</div>
-									<div
-										class="grid flex-1 grid-cols-3 grid-rows-4 gap-2"
-										role="grid"
-										tabindex="-1"
-										onkeydown={handleGridKeydown}
-									>
+									<div class="grid flex-1 grid-cols-3 grid-rows-4 gap-2" role="grid" tabindex="-1">
 										{#if view === 'years'}
 											{#each yearCells as year (year)}
 												{@const isSelected = selected?.year === year}
