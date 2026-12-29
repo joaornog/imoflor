@@ -1,6 +1,6 @@
 <script lang="ts">
 	import TenantForm from '@/tenant/components/tenant-form.svelte';
-	import TenantTable from '@/tenant/components/tenant-table.svelte';
+	import TenantTable from '@/tenant/components/tenant-table-v2.svelte';
 	import PageSubtitle from '@/shared/components/page-subtitle.svelte';
 	import PageTitle from '@/shared/components/page-title.svelte';
 	import { Button } from '@/shared/components/ui/button';

@@ -1,6 +1,9 @@
 export const PersistedStateKey = {
 	TenantTableSorting: 'tenant-table:sorting',
 	TenantTableColumnPinning: 'tenant-table:column-pinning',
+	TenantTableColumnVisibility: 'tenant-table:column-visibility',
+	TenantTableColumnOrder: 'tenant-table:column-order',
+	TenantTableColumnSizing: 'tenant-table:column-sizing',
 };
 
 type PersistedStateKeyValue = (typeof PersistedStateKey)[keyof typeof PersistedStateKey];
