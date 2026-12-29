@@ -2,25 +2,25 @@
 	import PropertyOptionItem from '@/property/components/property-option-item.svelte';
 	import { getPropertyOptions } from '@/property/property.remote';
 	import EntitySelector from '@/shared/components/entity-selector.svelte';
-	import { Button, buttonVariants } from '@/shared/components/ui/button';
-	import { Calendar } from '@/shared/components/ui/calendar';
+	import { Button } from '@/shared/components/ui/button';
 	import * as Field from '@/shared/components/ui/field';
 	import { Input } from '@/shared/components/ui/input';
-	import * as Popover from '@/shared/components/ui/popover';
 	import * as Select from '@/shared/components/ui/select';
 	import { Separator } from '@/shared/components/ui/separator';
 	import * as Sheet from '@/shared/components/ui/sheet';
 	import { Spinner } from '@/shared/components/ui/spinner';
 	import { Textarea } from '@/shared/components/ui/textarea';
-	import { cn } from '@/shared/utils';
-	import { DateFormatter, getLocalTimeZone, parseAbsolute } from '@internationalized/date';
-	import { CalendarIcon } from 'lucide-svelte';
 	import { ticketSchema } from '../schemas';
+	import { toastError, toastSuccess } from '@/shared/toast';
+	import { isInvalid } from '@/shared/utils';
+	import { untrack } from 'svelte';
 	import { upsertTicket } from '../ticket.remote';
 	import type { Ticket } from '../types';
 	import {
+		canTransitionTicketStatus,
 		ticketPriorityOptions,
 		ticketStatusOptions,
+		ticketStatusValues,
 		type TicketPriority,
 		type TicketStatus,
 	} from '../types';
@@ -28,27 +28,40 @@
 	interface Props {
 		open?: boolean;
 		ticket?: Ticket;
-		defaultStatus?: TicketStatus;
 	}
 
-	let { open = $bindable(false), ticket, defaultStatus }: Props = $props();
+	let { open = $bindable(false), ticket }: Props = $props();
+
+	const defaultStatus: TicketStatus = 'open';
 
 	const form = $derived(ticket != null ? upsertTicket.for(ticket.id) : upsertTicket);
 	const isEdit = $derived(ticket != null);
 
-	let propertyId = $state<number | undefined>();
-
-	$effect(() => {
+	$effect.pre(() => {
 		if (open) {
-			propertyId = ticket?.property.id;
+			untrack(() => {
+				if (ticket) {
+					form.fields.set({
+						id: ticket.id,
+						title: ticket.title,
+						description: ticket.description,
+						priority: ticket.priority,
+						status: ticket.status,
+						property_id: ticket.property.id,
+					});
+				}
+			});
+			return;
 		}
+
+		untrack(() => form.element?.reset());
 	});
 
-	const df = new DateFormatter('en-US', { dateStyle: 'long' });
-
-	function isInvalid(issues?: { message?: string }[]) {
-		return (issues?.length ?? 0) > 0;
-	}
+	const availableStatuses = $derived(
+		ticketStatusValues.filter(
+			(status) => ticket == null || canTransitionTicketStatus(ticket.status, status)
+		)
+	);
 </script>
 
 <Sheet.Root bind:open>
@@ -64,90 +77,35 @@
 			{...form.preflight(ticketSchema).enhance(async (f) => {
 				try {
 					if (await f.submit()) {
+						toastSuccess(isEdit ? 'Ticket updated successfully' : 'Ticket created successfully');
 						open = false;
-						if (!isEdit) f.element.reset();
 					}
-				} catch (err) {
-					console.error(err);
+				} catch (error) {
+					toastError(error);
 				}
 			})}
 			onfocusout={() => form.validate()}
 			class="flex flex-col gap-8 px-4"
 		>
-			{#if ticket?.id != null}
-				<input hidden {...form.fields.id.as('number', ticket.id)} />
+			{#if ticket}
+				<input hidden {...form.fields.id.as('number')} />
 			{/if}
 
 			<Field.FieldSet>
 				<Field.FieldLegend>Information</Field.FieldLegend>
 				<Field.FieldGroup>
-					<div class="grid grid-cols-2 items-start gap-x-4">
-						<Field.Field data-invalid={isInvalid(form.fields.date.issues())}>
-							<Field.FieldLabel for="date">Date</Field.FieldLabel>
-							<Field.FieldContent>
-								<Popover.Root>
-									<Popover.Trigger
-										id="date"
-										class={cn(
-											buttonVariants({ variant: 'outline' }),
-											'w-full justify-start pl-4 text-left font-normal',
-											!form.fields.date.value() && !ticket?.date && 'text-muted-foreground'
-										)}
-									>
-										{form.fields.date.value()
-											? df.format(
-													parseAbsolute(form.fields.date.value()!, getLocalTimeZone()).toDate()
-												)
-											: ticket?.date
-												? df.format(parseAbsolute(ticket.date, getLocalTimeZone()).toDate())
-												: 'Pick a date'}
-										<CalendarIcon class="ml-auto h-4 w-4 opacity-50" />
-									</Popover.Trigger>
-									<Popover.Content class="w-auto p-0" side="top">
-										<Calendar
-											type="single"
-											value={form.fields.date.value()
-												? parseAbsolute(form.fields.date.value()!, getLocalTimeZone())
-												: ticket?.date
-													? parseAbsolute(ticket.date, getLocalTimeZone())
-													: undefined}
-											onValueChange={(v) => {
-												form.fields.date.set(v?.toDate(getLocalTimeZone()).toISOString());
-											}}
-										/>
-									</Popover.Content>
-								</Popover.Root>
-								<input
-									hidden
-									{...ticket?.date != null
-										? form.fields.date.as('text', ticket.date)
-										: form.fields.date.as('text')}
-								/>
-								<Field.FieldError errors={form.fields.date.issues()} />
-							</Field.FieldContent>
-						</Field.Field>
-
-						<Field.Field data-invalid={isInvalid(form.fields.title.issues())}>
-							<Field.FieldLabel>Title</Field.FieldLabel>
-							<Field.FieldContent>
-								<Input
-									{...ticket?.title != null
-										? form.fields.title.as('text', ticket.title)
-										: form.fields.title.as('text')}
-								/>
-								<Field.FieldError errors={form.fields.title.issues()} />
-							</Field.FieldContent>
-						</Field.Field>
-					</div>
+					<Field.Field data-invalid={isInvalid(form.fields.title.issues())}>
+						<Field.FieldLabel>Title</Field.FieldLabel>
+						<Field.FieldContent>
+							<Input {...form.fields.title.as('text')} />
+							<Field.FieldError errors={form.fields.title.issues()} />
+						</Field.FieldContent>
+					</Field.Field>
 
 					<Field.Field data-invalid={isInvalid(form.fields.description.issues())}>
 						<Field.FieldLabel>Description</Field.FieldLabel>
 						<Field.FieldContent>
-							<Textarea
-								{...ticket?.description != null
-									? form.fields.description.as('text', ticket.description)
-									: form.fields.description.as('text')}
-							/>
+							<Textarea {...form.fields.description.as('text')} />
 							<Field.FieldError errors={form.fields.description.issues()} />
 						</Field.FieldContent>
 					</Field.Field>
@@ -158,7 +116,7 @@
 							<Field.FieldContent>
 								<Select.Root
 									type="single"
-									value={form.fields.priority.value() ?? ticket?.priority}
+									value={form.fields.priority.value()}
 									onValueChange={(v) => {
 										if (v) form.fields.priority.set(v as TicketPriority);
 									}}
@@ -166,9 +124,7 @@
 									<Select.Trigger>
 										{form.fields.priority.value()
 											? ticketPriorityOptions[form.fields.priority.value()!]
-											: ticket?.priority
-												? ticketPriorityOptions[ticket.priority]
-												: 'Select'}
+											: 'Select'}
 									</Select.Trigger>
 									<Select.Content>
 										{#each Object.entries(ticketPriorityOptions) as [value, label] (value)}
@@ -176,12 +132,7 @@
 										{/each}
 									</Select.Content>
 								</Select.Root>
-								<input
-									hidden
-									{...ticket != null
-										? form.fields.priority.as('text', ticket.priority)
-										: form.fields.priority.as('text')}
-								/>
+								<input hidden {...form.fields.priority.as('text')} />
 								<Field.FieldError errors={form.fields.priority.issues()} />
 							</Field.FieldContent>
 						</Field.Field>
@@ -191,31 +142,27 @@
 							<Field.FieldContent>
 								<Select.Root
 									type="single"
-									value={form.fields.status.value() ?? ticket?.status ?? defaultStatus}
+									value={form.fields.status.value() ?? defaultStatus}
 									onValueChange={(v) => {
 										if (v) form.fields.status.set(v as TicketStatus);
 									}}
 								>
 									<Select.Trigger>
-										{form.fields.status.value()
-											? ticketStatusOptions[form.fields.status.value()!]
-											: (ticket?.status ?? defaultStatus)
-												? ticketStatusOptions[(ticket?.status ?? defaultStatus)!]
-												: 'Select'}
+										{(form.fields.status.value() ?? defaultStatus)
+											? ticketStatusOptions[(form.fields.status.value() ?? defaultStatus)!]
+											: 'Select'}
 									</Select.Trigger>
 									<Select.Content>
-										{#each Object.entries(ticketStatusOptions) as [value, label] (value)}
-											<Select.Item {value} {label} />
+										{#each availableStatuses as value (value)}
+											<Select.Item {value} label={ticketStatusOptions[value]} />
 										{/each}
 									</Select.Content>
 								</Select.Root>
 								<input
 									hidden
-									{...ticket != null
-										? form.fields.status.as('text', ticket.status)
-										: defaultStatus != null
-											? form.fields.status.as('text', defaultStatus)
-											: form.fields.status.as('text')}
+									{...ticket
+										? form.fields.status.as('text')
+										: form.fields.status.as('text', defaultStatus)}
 								/>
 								<Field.FieldError errors={form.fields.status.issues()} />
 							</Field.FieldContent>
@@ -232,7 +179,11 @@
 									...(option.children ?? []),
 								])}
 
-								<EntitySelector bind:entityId={propertyId} options={spreadOptions}>
+								<EntitySelector
+									selectedId={form.fields.property_id.value()}
+									onSelect={(id) => form.fields.property_id.set(id)}
+									options={spreadOptions}
+								>
 									{#snippet displayOption(option)}
 										<PropertyOptionItem {option} />
 									{/snippet}
@@ -253,8 +204,8 @@
 									</div>
 								{/snippet}
 							</svelte:boundary>
-							{#if propertyId != null}
-								<input hidden {...form.fields.property_id.as('number', propertyId)} />
+							{#if form.fields.property_id.value() != null}
+								<input hidden {...form.fields.property_id.as('number')} />
 							{/if}
 							<Field.FieldError errors={form.fields.property_id.issues()} />
 						</Field.FieldContent>

@@ -8,9 +8,11 @@
 	import * as Sheet from '@/shared/components/ui/sheet';
 	import { Spinner } from '@/shared/components/ui/spinner';
 	import { currencyFormatter, dateFormatter } from '@/shared/formatters';
-	import { cn } from '@/shared/utils';
-	import { DateFormatter, getLocalTimeZone, parseAbsolute } from '@internationalized/date';
+	import { cn, dateLabel, isInvalid, parsePlainDate, toPlainDateString } from '@/shared/utils';
+	import { getLocalTimeZone, today } from '@internationalized/date';
 	import { CalendarIcon } from 'lucide-svelte';
+	import { untrack } from 'svelte';
+	import { toastError, toastSuccess } from '@/shared/toast';
 	import { createRentUpdate, getRentUpdates } from '../../contract.remote';
 	import { createRentUpdateSchema } from '../../schemas';
 
@@ -22,16 +24,16 @@
 	let { open = $bindable(false), contractId }: Props = $props();
 
 	const form = $derived(createRentUpdate.for(contractId));
+	const defaultUpdateDate = today(getLocalTimeZone()).toString();
 
-	let updateDateStr = $state<string | undefined>(new Date().toISOString());
-	const df = new DateFormatter('en-US', { dateStyle: 'long' });
-	const updateDate = $derived(
-		updateDateStr ? parseAbsolute(updateDateStr, getLocalTimeZone()) : undefined
-	);
+	$effect.pre(() => {
+		if (open) {
+			untrack(() => form.fields.update_date.set(defaultUpdateDate));
+			return;
+		}
 
-	function isInvalid(issues?: { message?: string }[]) {
-		return (issues?.length ?? 0) > 0;
-	}
+		untrack(() => form.element?.reset());
+	});
 </script>
 
 <Sheet.Root bind:open>
@@ -45,11 +47,11 @@
 			{...form.preflight(createRentUpdateSchema).enhance(async (f) => {
 				try {
 					if (await f.submit()) {
+						toastSuccess('Rent update created successfully');
 						open = false;
-						f.element.reset();
 					}
-				} catch (err) {
-					console.error(err);
+				} catch (error) {
+					toastError(error);
 				}
 			})}
 			onfocusout={() => form.validate()}
@@ -74,28 +76,23 @@
 								class={cn(
 									buttonVariants({ variant: 'outline' }),
 									'w-full justify-start pl-4 text-left font-normal',
-									!updateDate && 'text-muted-foreground'
+									!form.fields.update_date.value() && 'text-muted-foreground'
 								)}
 							>
-								{updateDate ? df.format(updateDate.toDate()) : 'Pick a date'}
+								{dateLabel(parsePlainDate(form.fields.update_date.value()))}
 								<CalendarIcon class="ml-auto h-4 w-4 opacity-50" />
 							</Popover.Trigger>
 							<Popover.Content class="w-auto p-0" side="top">
 								<Calendar
 									type="single"
-									value={updateDate}
+									value={parsePlainDate(form.fields.update_date.value())}
 									onValueChange={(v) => {
-										updateDateStr = v?.toDate(getLocalTimeZone()).toISOString();
+										form.fields.update_date.set(toPlainDateString(v));
 									}}
 								/>
 							</Popover.Content>
 						</Popover.Root>
-						<input
-							hidden
-							{...updateDateStr
-								? form.fields.update_date.as('text', updateDateStr)
-								: form.fields.update_date.as('text')}
-						/>
+						<input hidden {...form.fields.update_date.as('text', defaultUpdateDate)} />
 						<Field.FieldError errors={form.fields.update_date.issues()} />
 					</Field.FieldContent>
 				</Field.Field>

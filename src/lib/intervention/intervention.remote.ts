@@ -1,7 +1,6 @@
 import { command, form, getRequestEvent, query, requested } from '$app/server';
 import { generateRankBetween } from '@/shared/utils';
 import { error, redirect } from '@sveltejs/kit';
-import { setFlash } from 'sveltekit-flash-message/server';
 import { z } from 'zod';
 import { deleteInterventionSchema, interventionSchema } from './schemas';
 import { interventionStatusValues, type Intervention } from './types';
@@ -55,13 +54,14 @@ export const updateStatus = command(updateStatusSchema, async (data) => {
 		locals: { supabase },
 	} = getRequestEvent();
 
-	const { error: updateError } = await supabase
-		.from('interventions')
-		.update({ status: data.status, rank: data.rank })
-		.eq('id', data.id);
+	const { error: transitionError } = await supabase.rpc('transition_intervention', {
+		p_intervention_id: data.id,
+		p_to_status: data.status,
+		p_rank: data.rank,
+	});
 
-	if (updateError) {
-		error(500, 'Error updating status, please try again later.');
+	if (transitionError) {
+		error(500, transitionError.message || 'Error updating status, please try again later.');
 	}
 
 	await requested(getInterventions, 1).refreshAll();
@@ -70,20 +70,39 @@ export const updateStatus = command(updateStatusSchema, async (data) => {
 export const upsertIntervention = form(interventionSchema, async (data) => {
 	const {
 		locals: { supabase },
-		cookies,
 	} = getRequestEvent();
 
 	if (data.id) {
-		const { id, ...fields } = data;
+		const { id, status, ...fields } = data;
+
+		const { data: current, error: currentError } = await supabase
+			.from('interventions')
+			.select('status, rank')
+			.eq('id', id)
+			.single();
+
+		if (currentError || !current) {
+			error(500, currentError?.message ?? 'Intervention not found');
+		}
 
 		const { error: updateError } = await supabase.from('interventions').update(fields).eq('id', id);
 
 		if (updateError) {
-			setFlash({ type: 'error', message: updateError.message }, cookies);
 			error(500, updateError.message);
 		}
 
-		setFlash({ type: 'success', message: 'Intervention updated successfully' }, cookies);
+		if (status !== current.status) {
+			const { error: transitionError } = await supabase.rpc('transition_intervention', {
+				p_intervention_id: id,
+				p_to_status: status,
+				p_rank: current.rank,
+			});
+
+			if (transitionError) {
+				error(500, transitionError.message);
+			}
+		}
+
 		getInterventions().refresh();
 		getIntervention(id).refresh();
 	} else {
@@ -96,14 +115,15 @@ export const upsertIntervention = form(interventionSchema, async (data) => {
 		const bottomRank = existing?.[0]?.rank;
 		const rank = generateRankBetween(undefined, bottomRank);
 
-		const { error: insertError } = await supabase.from('interventions').insert({ ...data, rank });
+		const { id: _id, ...insertFields } = data;
+		const { error: insertError } = await supabase
+			.from('interventions')
+			.insert({ ...insertFields, rank });
 
 		if (insertError) {
-			setFlash({ type: 'error', message: insertError.message }, cookies);
 			error(500, insertError.message);
 		}
 
-		setFlash({ type: 'success', message: 'Intervention created successfully' }, cookies);
 		getInterventions().refresh();
 	}
 });
@@ -111,17 +131,14 @@ export const upsertIntervention = form(interventionSchema, async (data) => {
 export const deleteIntervention = form(deleteInterventionSchema, async ({ id }) => {
 	const {
 		locals: { supabase },
-		cookies,
 	} = getRequestEvent();
 
 	const { error: deleteError } = await supabase.from('interventions').delete().eq('id', id);
 
 	if (deleteError) {
-		setFlash({ type: 'error', message: deleteError.message }, cookies);
 		error(500, deleteError.message);
 	}
 
-	setFlash({ type: 'success', message: 'Intervention deleted successfully' }, cookies);
 	getInterventions().refresh();
 
 	return redirect(302, '/interventions');

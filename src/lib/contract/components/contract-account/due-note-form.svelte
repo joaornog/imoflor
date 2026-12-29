@@ -6,9 +6,11 @@
 	import { Input } from '@/shared/components/ui/input';
 	import * as Popover from '@/shared/components/ui/popover';
 	import { Spinner } from '@/shared/components/ui/spinner';
-	import { cn } from '@/shared/utils';
-	import { DateFormatter, getLocalTimeZone, parseAbsolute } from '@internationalized/date';
+	import { toastError, toastSuccess } from '@/shared/toast';
+	import { cn, dateLabel, isInvalid, parsePlainDate, toPlainDateString } from '@/shared/utils';
+	import { getLocalTimeZone, today } from '@internationalized/date';
 	import { CalendarIcon } from 'lucide-svelte';
+	import { untrack } from 'svelte';
 	import { createDueNote } from '../../contract.remote';
 	import { createDueNoteSchema } from '../../schemas';
 
@@ -20,14 +22,16 @@
 	let { open = $bindable(false), contractId }: Props = $props();
 
 	const form = $derived(createDueNote.for(contractId));
+	const defaultDueDate = today(getLocalTimeZone()).toString();
 
-	let dueDateStr = $state<string | undefined>(new Date().toISOString());
-	const df = new DateFormatter('en-US', { dateStyle: 'long' });
-	const dueDate = $derived(dueDateStr ? parseAbsolute(dueDateStr, getLocalTimeZone()) : undefined);
+	$effect.pre(() => {
+		if (open) {
+			untrack(() => form.fields.due_date.set(defaultDueDate));
+			return;
+		}
 
-	function isInvalid(issues?: { message?: string }[]) {
-		return (issues?.length ?? 0) > 0;
-	}
+		untrack(() => form.element?.reset());
+	});
 </script>
 
 <Dialog.Root bind:open>
@@ -40,11 +44,11 @@
 			{...form.preflight(createDueNoteSchema).enhance(async (f) => {
 				try {
 					if (await f.submit()) {
+						toastSuccess('Due note created successfully');
 						open = false;
-						f.element.reset();
 					}
-				} catch (err) {
-					console.error(err);
+				} catch (error) {
+					toastError(error);
 				}
 			})}
 			onfocusout={() => form.validate()}
@@ -67,28 +71,23 @@
 								class={cn(
 									buttonVariants({ variant: 'outline' }),
 									'w-full justify-start pl-4 text-left font-normal',
-									!dueDate && 'text-muted-foreground'
+									!form.fields.due_date.value() && 'text-muted-foreground'
 								)}
 							>
-								{dueDate ? df.format(dueDate.toDate()) : 'Pick a date'}
+								{dateLabel(parsePlainDate(form.fields.due_date.value()))}
 								<CalendarIcon class="ml-auto h-4 w-4 opacity-50" />
 							</Popover.Trigger>
 							<Popover.Content class="w-auto p-0" side="top">
 								<Calendar
 									type="single"
-									value={dueDate}
+									value={parsePlainDate(form.fields.due_date.value())}
 									onValueChange={(v) => {
-										dueDateStr = v?.toDate(getLocalTimeZone()).toISOString();
+										form.fields.due_date.set(toPlainDateString(v));
 									}}
 								/>
 							</Popover.Content>
 						</Popover.Root>
-						<input
-							hidden
-							{...dueDateStr
-								? form.fields.due_date.as('text', dueDateStr)
-								: form.fields.due_date.as('text')}
-						/>
+						<input hidden {...form.fields.due_date.as('text', defaultDueDate)} />
 						<Field.FieldError errors={form.fields.due_date.issues()} />
 					</Field.FieldContent>
 				</Field.Field>

@@ -8,30 +8,28 @@
 	import { CirclePlus } from 'lucide-svelte';
 	import KanbanBoard from '@/shared/components/kanban-board';
 	import { ticketKanbanColumns } from '@/ticket/components/ticket-kanban-columns';
-	import type { TicketStatus } from '@/ticket/types';
+	import { canTransitionTicketStatus, type TicketStatus } from '@/ticket/types';
 	import { getTickets, updateStatus } from '@/ticket/ticket.remote.js';
 	import { Spinner } from '@/shared/components/ui/spinner';
 	import { generateRankBetween } from '@/shared/utils';
-	import { toast } from 'svelte-sonner';
+	import { toastError } from '@/shared/toast';
 
 	let openForm = $state(false);
-	let defaultStatus = $state<TicketStatus | undefined>(undefined);
 
 	let tickets = $derived(getTickets());
 
 	let cards = $derived(tickets.current?.map((t) => ({ ...t, columnId: t.status })) ?? []);
 
-	function openTicketForm(status?: TicketStatus) {
-		defaultStatus = status;
+	function onAddTicket() {
 		openForm = true;
 	}
 
-	function onAddTicket() {
-		openTicketForm();
+	function onAddCard() {
+		openForm = true;
 	}
 
-	function onAddCard(status: string) {
-		openTicketForm(status as TicketStatus);
+	function canMoveToColumn(fromColumnId: string, toColumnId: string) {
+		return canTransitionTicketStatus(fromColumnId as TicketStatus, toColumnId as TicketStatus);
 	}
 
 	async function onMoveCard(
@@ -49,8 +47,8 @@
 					tickets.map((ticket) => (ticket.id === id ? { ...ticket, status, rank } : ticket))
 				)
 			);
-		} catch {
-			toast.error('Failed to move ticket. Please try again.');
+		} catch (error) {
+			toastError(error, 'Failed to move ticket. Please try again.');
 		}
 	}
 </script>
@@ -82,7 +80,7 @@
 			<Spinner class="size-6" />
 		</div>
 	{:else}
-		<KanbanBoard columns={ticketKanbanColumns} {cards} {onAddCard} {onMoveCard}>
+		<KanbanBoard columns={ticketKanbanColumns} {cards} {onAddCard} {onMoveCard} {canMoveToColumn}>
 			{#snippet card(ticket)}
 				<TicketKanbanCard {ticket} />
 			{/snippet}
@@ -90,4 +88,4 @@
 	{/if}
 </div>
 
-<TicketForm bind:open={openForm} {defaultStatus} />
+<TicketForm bind:open={openForm} />

@@ -1,15 +1,13 @@
 <script lang="ts">
 	import { signIn } from '@/auth/auth.remote';
+	import { toastError } from '@/shared/toast';
 	import * as Card from '@/shared/components/ui/card';
 	import * as Field from '@/shared/components/ui/field';
 	import { Input } from '@/shared/components/ui/input';
 	import { Button } from '@/shared/components/ui/button';
 	import { signInSchema } from '@/auth/schemas';
 	import { Spinner } from '@/shared/components/ui/spinner';
-
-	function isInvalid(issues?: { message?: string }[]) {
-		return (issues?.length ?? 0) > 0;
-	}
+	import { isInvalid } from '@/shared/utils';
 </script>
 
 <div class="container mx-auto flex h-screen flex-col items-center justify-center">
@@ -23,8 +21,8 @@
 				{...signIn.preflight(signInSchema).enhance(async (f) => {
 					try {
 						await f.submit();
-					} catch (err) {
-						console.error(err);
+					} catch (error) {
+						toastError(error);
 					}
 				})}
 				onfocusout={() => signIn.validate()}
