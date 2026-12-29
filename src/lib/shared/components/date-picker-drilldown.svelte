@@ -20,25 +20,15 @@
 	import { tick } from 'svelte';
 	import type { HTMLInputAttributes } from 'svelte/elements';
 
-	/**
-	 * Variant of `date-picker.svelte`: instead of month/year dropdowns, pressing the calendar
-	 * header drills up into a grid of years, then a grid of months, then back to the days.
-	 */
-
 	interface Props extends Omit<
 		HTMLInputAttributes,
 		'value' | 'type' | 'files' | 'min' | 'max' | 'onchange' | 'oninput'
 	> {
-		/** Selected date as a plain `YYYY-MM-DD` string (Postgres `date`). */
 		value?: string;
 		onValueChange?: (value: string | undefined) => void;
-		/** Earliest selectable date. Also bounds the year grid when set. */
 		minValue?: DateValue;
-		/** Latest selectable date. Also bounds the year grid when set. */
 		maxValue?: DateValue;
-		/** First selectable year when `minValue` is not set. */
 		startYear?: number;
-		/** Last selectable year when `maxValue` is not set. */
 		endYear?: number;
 		class?: string;
 	}
@@ -53,13 +43,10 @@
 		monthFormatter.format(new Date(2000, i, 1))
 	);
 	const SEPARATOR = /[/\-. ]/;
-	/** D/M/YYYY with any `SEPARATOR` between the parts. */
 	const SEPARATED_DATE = new RegExp(
 		`^(\\d{1,2})${SEPARATOR.source}(\\d{1,2})${SEPARATOR.source}(\\d{4})$`
 	);
-	/** DDMMYYYY with no separators. */
 	const COMPACT_DATE = /^(\d{2})(\d{2})(\d{4})$/;
-	/** YYYY-MM-DD, e.g. a pasted ISO date. */
 	const ISO_DATE = /^(\d{4})-(\d{2})-(\d{2})$/;
 	const DIGIT = /\d/;
 	const NON_DIGITS = /\D/g;
@@ -100,8 +87,15 @@
 	let daysView = $state<HTMLElement | null>(null);
 	let gridView = $state<HTMLElement | null>(null);
 
-	// The decade plus one year either side, like Outlook's year picker (12 cells, 3 per row).
+	// The decade plus one year either side
 	const yearCells = $derived(Array.from({ length: 12 }, (_, i) => decadeStart - 1 + i));
+
+	$effect.pre(() => {
+		if (value !== committed) {
+			committed = value;
+			text = formatInput(parsePlainDate(value));
+		}
+	});
 
 	function isYearEnabled(year: number) {
 		return year >= firstYear && year <= lastYear;
@@ -123,23 +117,6 @@
 		const container = next === 'days' ? daysView : gridView;
 		container?.querySelector<HTMLElement>('[data-focus-target]')?.focus();
 	}
-
-	// The arrows of the year/month views: a decade at a time in years, a year at a time in months.
-	const nav = $derived(
-		view === 'years'
-			? {
-					prevLabel: 'Previous decade',
-					nextLabel: 'Next decade',
-					prevDisabled: decadeStart <= firstYear,
-					nextDisabled: decadeStart + 9 >= lastYear,
-				}
-			: {
-					prevLabel: 'Previous year',
-					nextLabel: 'Next year',
-					prevDisabled: placeholder.year <= firstYear,
-					nextDisabled: placeholder.year >= lastYear,
-				}
-	);
 
 	function step(direction: -1 | 1) {
 		if (view === 'years') decadeStart += 10 * direction;
@@ -163,13 +140,6 @@
 			!isSelected && isCurrent && 'bg-accent text-accent-foreground'
 		);
 	}
-
-	$effect.pre(() => {
-		if (value !== committed) {
-			committed = value;
-			text = formatInput(parsePlainDate(value));
-		}
-	});
 
 	/** Format a calendar date as DD/MM/YYYY for the text input. */
 	function formatInput(date: DateValue | undefined): string {
@@ -303,15 +273,6 @@
 		maxlength={10}
 		oninput={(e) => handleInput(e as InputEvent & { currentTarget: HTMLInputElement })}
 		onblur={normalise}
-		onkeydown={(e) => {
-			if (e.key === 'Enter') {
-				e.preventDefault();
-				normalise();
-			} else if (e.key === 'ArrowDown' && e.altKey) {
-				e.preventDefault();
-				open = true;
-			}
-		}}
 		{...restProps}
 	/>
 	<InputGroup.Addon align="inline-end">
@@ -421,8 +382,10 @@
 									<Button
 										variant="ghost"
 										size="icon-sm"
-										aria-label={nav.prevLabel}
-										disabled={nav.prevDisabled}
+										aria-label={view === `years` ? 'Previous decade' : 'Previous year'}
+										disabled={view === `years`
+											? decadeStart <= firstYear
+											: placeholder.year <= firstYear}
 										onclick={() => step(-1)}
 									>
 										<ChevronLeftIcon class="size-4" />
@@ -430,8 +393,10 @@
 									<Button
 										variant="ghost"
 										size="icon-sm"
-										aria-label={nav.nextLabel}
-										disabled={nav.nextDisabled}
+										aria-label={view === `years` ? 'Next decade' : 'Next year'}
+										disabled={view === `years`
+											? decadeStart + 9 >= lastYear
+											: placeholder.year >= lastYear}
 										onclick={() => step(1)}
 									>
 										<ChevronRightIcon class="size-4" />
@@ -443,7 +408,7 @@
 									>
 										{#if view === 'years'}
 											<span class="select-none">
-												{decadeStart} – {decadeStart + 9}
+												{decadeStart} - {decadeStart + 9}
 											</span>
 										{:else}
 											<Button
