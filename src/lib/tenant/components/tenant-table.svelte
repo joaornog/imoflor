@@ -26,7 +26,10 @@
 	let rowSelection = $state<Record<string, boolean>>({});
 	let openBulkDelete = $state(false);
 
-	const columnPinning = persistedState<ColumnPinningState>(PersistedStateKey.TenantTableColumnPinning, {});
+	const columnPinning = persistedState<ColumnPinningState>(
+		PersistedStateKey.TenantTableColumnPinning,
+		{}
+	);
 	const sorting = persistedState<SortingState>(PersistedStateKey.TenantTableSorting, []);
 
 	const table = createSvelteTable({
@@ -42,7 +45,8 @@
 			rowSelection = typeof updater === 'function' ? updater(rowSelection) : updater;
 		},
 		onColumnPinningChange: (updater) => {
-			columnPinning.current = typeof updater === 'function' ? updater(columnPinning.current) : updater;
+			columnPinning.current =
+				typeof updater === 'function' ? updater(columnPinning.current) : updater;
 		},
 		onSortingChange: (updater) => {
 			sorting.current = typeof updater === 'function' ? updater(sorting.current) : updater;
@@ -101,35 +105,39 @@
 	<div class="overflow-x-auto rounded-md border">
 		<Table.Root class="w-full">
 			<Table.Header>
-			{#each table.getHeaderGroups() as headerGroup (headerGroup.id)}
-				<Table.Row class="hover:bg-transparent">
-				{#each headerGroup.headers as header (header.id)}
-			<Table.Head
-				style={getColumnStyle(header.column)}
-				class="border-r last:border-r-0 {['select', 'actions'].includes(header.column.id) ? '' : 'cursor-pointer transition-colors hover:bg-muted/50'} {header.column.getIsPinned() ? 'bg-background' : ''}"
-			>
-							{#if !header.isPlaceholder}
-								<FlexRender
-									content={header.column.columnDef.header}
-									context={header.getContext()}
-								/>
-							{/if}
-						</Table.Head>
-					{/each}
+				{#each table.getHeaderGroups() as headerGroup (headerGroup.id)}
+					<Table.Row class="hover:bg-transparent">
+						{#each headerGroup.headers as header (header.id)}
+							<Table.Head
+								style={getColumnStyle(header.column)}
+								class="border-r last:border-r-0 {['select', 'actions'].includes(header.column.id)
+									? ''
+									: 'cursor-pointer transition-colors hover:bg-muted/50'} {header.column.getIsPinned()
+									? 'bg-background'
+									: ''}"
+							>
+								{#if !header.isPlaceholder}
+									<FlexRender
+										content={header.column.columnDef.header}
+										context={header.getContext()}
+									/>
+								{/if}
+							</Table.Head>
+						{/each}
 					</Table.Row>
 				{/each}
 			</Table.Header>
 			<Table.Body>
 				{#each table.getRowModel().rows as row (row.id)}
 					<Table.Row data-state={row.getIsSelected() && 'selected'}>
-					{#each row.getVisibleCells() as cell (cell.id)}
-						<Table.Cell
-							style={getColumnStyle(cell.column)}
-							class={cell.column.getIsPinned() ? 'bg-background' : undefined}
-						>
-							<FlexRender content={cell.column.columnDef.cell} context={cell.getContext()} />
-						</Table.Cell>
-					{/each}
+						{#each row.getVisibleCells() as cell (cell.id)}
+							<Table.Cell
+								style={getColumnStyle(cell.column)}
+								class={cell.column.getIsPinned() ? 'bg-background' : undefined}
+							>
+								<FlexRender content={cell.column.columnDef.cell} context={cell.getContext()} />
+							</Table.Cell>
+						{/each}
 					</Table.Row>
 				{:else}
 					<Table.Row>
