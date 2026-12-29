@@ -7,7 +7,7 @@
 		today,
 		type DateValue,
 	} from '@internationalized/date';
-	import { buttonVariants } from '@/shared/components/ui/button';
+	import { Button } from '@/shared/components/ui/button';
 	import * as Cal from '@/shared/components/ui/calendar';
 	import * as InputGroup from '@/shared/components/ui/input-group';
 	import * as Popover from '@/shared/components/ui/popover';
@@ -84,10 +84,8 @@
 	let view = $state<View>('days');
 	// First year of the decade shown in the year grid.
 	let decadeStart = $state(Math.floor(todayDate.year / 10) * 10);
-	let panel = $state<HTMLElement | null>(null);
-	// Size of the days view, so the year/month grids take the same space and the popover doesn't jump.
-	let daysWidth = $state(0);
-	let daysHeight = $state(0);
+	let daysView = $state<HTMLElement | null>(null);
+	let gridView = $state<HTMLElement | null>(null);
 
 	// The decade plus one year either side, like Outlook's year picker (12 cells, 3 per row).
 	const yearCells = $derived(Array.from({ length: 12 }, (_, i) => decadeStart - 1 + i));
@@ -109,7 +107,30 @@
 		if (next === 'years') decadeStart = Math.floor(placeholder.year / 10) * 10;
 		view = next;
 		await tick();
-		panel?.querySelector<HTMLElement>('[data-focus-target]')?.focus();
+		const container = next === 'days' ? daysView : gridView;
+		container?.querySelector<HTMLElement>('[data-focus-target]')?.focus();
+	}
+
+	// The arrows of the year/month views: a decade at a time in years, a year at a time in months.
+	const nav = $derived(
+		view === 'years'
+			? {
+					prevLabel: 'Previous decade',
+					nextLabel: 'Next decade',
+					prevDisabled: decadeStart <= firstYear,
+					nextDisabled: decadeStart + 9 >= lastYear,
+				}
+			: {
+					prevLabel: 'Previous year',
+					nextLabel: 'Next year',
+					prevDisabled: placeholder.year <= firstYear,
+					nextDisabled: placeholder.year >= lastYear,
+				}
+	);
+
+	function step(direction: -1 | 1) {
+		if (view === 'years') decadeStart += 10 * direction;
+		else placeholder = placeholder.add({ years: direction });
 	}
 
 	function pickYear(year: number) {
@@ -141,23 +162,11 @@
 
 	function gridCellClass(isSelected: boolean, isCurrent: boolean, muted = false) {
 		return cn(
-			buttonVariants({ variant: 'ghost' }),
-			'h-full w-full rounded-(--cell-radius) p-0 font-normal',
-			muted && 'text-muted-foreground',
-			isCurrent && !isSelected && 'bg-accent text-accent-foreground',
-			isSelected &&
-				'bg-primary text-primary-foreground hover:bg-primary/90 hover:text-primary-foreground'
+			'h-full w-full rounded-(--cell-radius) font-normal',
+			!isSelected && muted && 'text-muted-foreground',
+			!isSelected && isCurrent && 'bg-accent text-accent-foreground'
 		);
 	}
-
-	const navButtonClass = cn(
-		buttonVariants({ variant: 'ghost' }),
-		'size-(--cell-size) bg-transparent p-0 select-none disabled:opacity-50'
-	);
-	const headingButtonClass = cn(
-		buttonVariants({ variant: 'ghost' }),
-		'relative z-10 h-(--cell-size) gap-1 px-2 text-sm font-medium'
-	);
 
 	$effect.pre(() => {
 		if (value !== committed) {
@@ -346,174 +355,168 @@
 					}
 				}}
 			>
-				<div bind:this={panel}>
-					{#if view === 'days'}
-						<div bind:clientWidth={daysWidth} bind:clientHeight={daysHeight}>
-							<CalendarPrimitive.Root
-								type="single"
-								value={selected}
-								bind:placeholder
-								{minValue}
-								{maxValue}
-								locale={LOCALE}
-								weekdayFormat="short"
-								fixedWeeks
-								preventDeselect
-								class="group/calendar p-3 [--cell-radius:var(--radius-md)] [--cell-size:--spacing(8)]"
-								onValueChange={(v) => {
-									if (!v) return;
-									commit(toPlainDateString(v));
-									text = formatInput(v);
-									open = false;
-								}}
-							>
-								{#snippet children({ months, weekdays })}
-									<Cal.Months>
-										<Cal.Nav>
-											<Cal.PrevButton />
-											<Cal.NextButton />
-										</Cal.Nav>
-										{#each months as month (month)}
-											<Cal.Month>
-												<Cal.Header>
-													<button
-														type="button"
-														class={headingButtonClass}
-														aria-label="Choose year and month"
-														data-focus-target
-														onclick={() => showView('years')}
-													>
-														{headingFormatter.format(month.value.toDate(getLocalTimeZone()))}
-														<ChevronDownIcon class="size-3.5 text-muted-foreground" />
-													</button>
-												</Cal.Header>
-												<Cal.Grid>
-													<Cal.GridHead>
-														<Cal.GridRow class="select-none">
-															{#each weekdays as weekday, i (i)}
-																<Cal.HeadCell>{weekday.slice(0, 2)}</Cal.HeadCell>
+				<!--
+				The days calendar stays mounted (only hidden) while the year/month grids are shown on top
+				of it: a newly mounted bits-ui Calendar resets its placeholder to the selected value, which
+				would throw away the year and month just picked. Keeping it in the layout also gives the
+				grids the exact same size, so the popover doesn't jump between views.
+				-->
+				<div class="relative">
+					<div bind:this={daysView} class={cn(view !== 'days' && 'invisible')}>
+						<CalendarPrimitive.Root
+							type="single"
+							value={selected}
+							bind:placeholder
+							{minValue}
+							{maxValue}
+							locale={LOCALE}
+							weekdayFormat="short"
+							fixedWeeks
+							preventDeselect
+							class="group/calendar p-3 [--cell-radius:var(--radius-md)] [--cell-size:--spacing(8)]"
+							onValueChange={(v) => {
+								if (!v) return;
+								commit(toPlainDateString(v));
+								text = formatInput(v);
+								open = false;
+							}}
+						>
+							{#snippet children({ months, weekdays })}
+								<Cal.Months>
+									<Cal.Nav>
+										<Cal.PrevButton />
+										<Cal.NextButton />
+									</Cal.Nav>
+									{#each months as month (month)}
+										<Cal.Month>
+											<Cal.Header>
+												<Button
+													variant="ghost"
+													size="sm"
+													class="relative z-10 gap-1 font-medium"
+													aria-label="Choose year and month"
+													data-focus-target
+													onclick={() => showView('years')}
+												>
+													{headingFormatter.format(month.value.toDate(getLocalTimeZone()))}
+													<ChevronDownIcon class="size-3.5 text-muted-foreground" />
+												</Button>
+											</Cal.Header>
+											<Cal.Grid>
+												<Cal.GridHead>
+													<Cal.GridRow class="select-none">
+														{#each weekdays as weekday, i (i)}
+															<Cal.HeadCell>{weekday.slice(0, 2)}</Cal.HeadCell>
+														{/each}
+													</Cal.GridRow>
+												</Cal.GridHead>
+												<Cal.GridBody>
+													{#each month.weeks as weekDates (weekDates)}
+														<Cal.GridRow class="mt-2 w-full">
+															{#each weekDates as date (date)}
+																<Cal.Cell {date} month={month.value}>
+																	<Cal.Day />
+																</Cal.Cell>
 															{/each}
 														</Cal.GridRow>
-													</Cal.GridHead>
-													<Cal.GridBody>
-														{#each month.weeks as weekDates (weekDates)}
-															<Cal.GridRow class="mt-2 w-full">
-																{#each weekDates as date (date)}
-																	<Cal.Cell {date} month={month.value}>
-																		<Cal.Day />
-																	</Cal.Cell>
-																{/each}
-															</Cal.GridRow>
-														{/each}
-													</Cal.GridBody>
-												</Cal.Grid>
-											</Cal.Month>
-										{/each}
-									</Cal.Months>
-								{/snippet}
-							</CalendarPrimitive.Root>
-						</div>
-					{:else}
+													{/each}
+												</Cal.GridBody>
+											</Cal.Grid>
+										</Cal.Month>
+									{/each}
+								</Cal.Months>
+							{/snippet}
+						</CalendarPrimitive.Root>
+					</div>
+					{#if view !== 'days'}
 						<div
-							class="flex flex-col gap-4 p-3 [--cell-radius:var(--radius-md)] [--cell-size:--spacing(8)]"
-							style:width={daysWidth ? `${daysWidth}px` : undefined}
-							style:height={daysHeight ? `${daysHeight}px` : undefined}
+							bind:this={gridView}
+							class="absolute inset-0 p-3 [--cell-radius:var(--radius-md)] [--cell-size:--spacing(8)]"
 						>
-							<div class="flex h-(--cell-size) items-center justify-between gap-1">
-								{#if view === 'years'}
-									<button
-										type="button"
-										class={navButtonClass}
-										aria-label="Previous decade"
-										disabled={decadeStart <= firstYear}
-										onclick={() => (decadeStart -= 10)}
+							<Cal.Months class="h-full">
+								<Cal.Nav>
+									<Button
+										variant="ghost"
+										size="icon-sm"
+										aria-label={nav.prevLabel}
+										disabled={nav.prevDisabled}
+										onclick={() => step(-1)}
 									>
 										<ChevronLeftIcon class="size-4" />
-									</button>
-									<span class="text-sm font-medium select-none">
-										{decadeStart} – {decadeStart + 9}
-									</span>
-									<button
-										type="button"
-										class={navButtonClass}
-										aria-label="Next decade"
-										disabled={decadeStart + 9 >= lastYear}
-										onclick={() => (decadeStart += 10)}
+									</Button>
+									<Button
+										variant="ghost"
+										size="icon-sm"
+										aria-label={nav.nextLabel}
+										disabled={nav.nextDisabled}
+										onclick={() => step(1)}
 									>
 										<ChevronRightIcon class="size-4" />
-									</button>
-								{:else}
-									<button
-										type="button"
-										class={navButtonClass}
-										aria-label="Previous year"
-										disabled={placeholder.year <= firstYear}
-										onclick={() => (placeholder = placeholder.subtract({ years: 1 }))}
+									</Button>
+								</Cal.Nav>
+								<Cal.Month class="flex-1">
+									<!-- Same layout as Cal.Header, which can't be used outside the bits-ui calendar. -->
+									<div
+										class="flex h-(--cell-size) w-full items-center justify-center text-sm font-medium"
 									>
-										<ChevronLeftIcon class="size-4" />
-									</button>
-									<button
-										type="button"
-										class={headingButtonClass}
-										aria-label="Choose year"
-										onclick={() => showView('years')}
+										{#if view === 'years'}
+											<span class="select-none">
+												{decadeStart} – {decadeStart + 9}
+											</span>
+										{:else}
+											<Button
+												variant="ghost"
+												size="sm"
+												class="relative z-10 gap-1 font-medium"
+												aria-label="Choose year"
+												onclick={() => showView('years')}
+											>
+												{placeholder.year}
+												<ChevronDownIcon class="size-3.5 text-muted-foreground" />
+											</Button>
+										{/if}
+									</div>
+									<div
+										class="grid flex-1 grid-cols-3 grid-rows-4 gap-2"
+										role="grid"
+										tabindex="-1"
+										onkeydown={handleGridKeydown}
 									>
-										{placeholder.year}
-										<ChevronDownIcon class="size-3.5 text-muted-foreground" />
-									</button>
-									<button
-										type="button"
-										class={navButtonClass}
-										aria-label="Next year"
-										disabled={placeholder.year >= lastYear}
-										onclick={() => (placeholder = placeholder.add({ years: 1 }))}
-									>
-										<ChevronRightIcon class="size-4" />
-									</button>
-								{/if}
-							</div>
-
-							<div
-								class="grid flex-1 grid-cols-3 grid-rows-4 gap-2"
-								role="grid"
-								tabindex="-1"
-								onkeydown={handleGridKeydown}
-							>
-								{#if view === 'years'}
-									{#each yearCells as year (year)}
-										{@const outside = year < decadeStart || year > decadeStart + 9}
-										<button
-											type="button"
-											class={gridCellClass(
-												selected?.year === year,
-												todayDate.year === year,
-												outside
-											)}
-											disabled={!isYearEnabled(year)}
-											data-focus-target={year === placeholder.year ? '' : undefined}
-											onclick={() => pickYear(year)}
-										>
-											{year}
-										</button>
-									{/each}
-								{:else}
-									{#each monthNames as name, i (i)}
-										{@const month = i + 1}
-										<button
-											type="button"
-											class={gridCellClass(
-												selected?.year === placeholder.year && selected?.month === month,
-												todayDate.year === placeholder.year && todayDate.month === month
-											)}
-											disabled={!isMonthEnabled(placeholder.year, month)}
-											data-focus-target={month === placeholder.month ? '' : undefined}
-											onclick={() => pickMonth(month)}
-										>
-											{name}
-										</button>
-									{/each}
-								{/if}
-							</div>
+										{#if view === 'years'}
+											{#each yearCells as year (year)}
+												{@const isSelected = selected?.year === year}
+												{@const outside = year < decadeStart || year > decadeStart + 9}
+												<Button
+													variant={isSelected ? 'default' : 'ghost'}
+													class={gridCellClass(isSelected, todayDate.year === year, outside)}
+													disabled={!isYearEnabled(year)}
+													data-focus-target={year === placeholder.year ? '' : undefined}
+													onclick={() => pickYear(year)}
+												>
+													{year}
+												</Button>
+											{/each}
+										{:else}
+											{#each monthNames as name, i (i)}
+												{@const month = i + 1}
+												{@const isSelected =
+													selected?.year === placeholder.year && selected?.month === month}
+												{@const isCurrent =
+													todayDate.year === placeholder.year && todayDate.month === month}
+												<Button
+													variant={isSelected ? 'default' : 'ghost'}
+													class={gridCellClass(isSelected, isCurrent)}
+													disabled={!isMonthEnabled(placeholder.year, month)}
+													data-focus-target={month === placeholder.month ? '' : undefined}
+													onclick={() => pickMonth(month)}
+												>
+													{name}
+												</Button>
+											{/each}
+										{/if}
+									</div>
+								</Cal.Month>
+							</Cal.Months>
 						</div>
 					{/if}
 				</div>
