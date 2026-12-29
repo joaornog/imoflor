@@ -18,14 +18,22 @@
 		minValue?: DateValue;
 		/** Latest selectable date. Also bounds the year dropdown when set. */
 		maxValue?: DateValue;
-		/** First year in the year dropdown when `minValue` is not set. */
+		/** First selectable year when `minValue` is not set. */
 		startYear?: number;
-		/** Last year in the year dropdown when `maxValue` is not set. */
+		/** Last selectable year when `maxValue` is not set. */
 		endYear?: number;
 		class?: string;
 	}
 
 	const currentYear = today(getLocalTimeZone()).year;
+	const SEPARATOR = /[/\-. ]/;
+	const SEPARATED_DATE = new RegExp(
+		`^(\\d{1,2})${SEPARATOR.source}(\\d{1,2})${SEPARATOR.source}(\\d{4})$`
+	);
+	const COMPACT_DATE = /^(\d{2})(\d{2})(\d{4})$/;
+	const ISO_DATE = /^(\d{4})-(\d{2})-(\d{2})$/;
+	const DIGIT = /\d/;
+	const NON_DIGITS = /\D/g;
 
 	let {
 		value = $bindable(),
@@ -49,11 +57,13 @@
 	let committed: string | undefined = undefined;
 
 	const selected = $derived(parsePlainDate(value));
-	const years = $derived.by(() => {
-		const from = minValue?.year ?? startYear;
-		const to = maxValue?.year ?? endYear;
-		return Array.from({ length: Math.max(0, to - from + 1) }, (_, i) => from + i);
-	});
+	// Selectable window: `minValue`/`maxValue` when given, otherwise the whole of `startYear`/`endYear`.
+	// Bounds the calendar, the year dropdown and typed dates alike.
+	const minDate = $derived<DateValue>(minValue ?? new CalendarDate(startYear, 1, 1));
+	const maxDate = $derived<DateValue>(maxValue ?? new CalendarDate(endYear, 12, 31));
+	const years = $derived(
+		Array.from({ length: Math.max(0, maxDate.year - minDate.year + 1) }, (_, i) => minDate.year + i)
+	);
 
 	$effect.pre(() => {
 		if (value !== committed) {
@@ -74,8 +84,7 @@
 	 */
 	function parseInput(text: string): CalendarDate | undefined {
 		const t = text.trim();
-		const match =
-			t.match(/^(\d{1,2})[/\-. ](\d{1,2})[/\-. ](\d{4})$/) ?? t.match(/^(\d{2})(\d{2})(\d{4})$/);
+		const match = t.match(SEPARATED_DATE) ?? t.match(COMPACT_DATE);
 		if (!match) return undefined;
 
 		const [day, month, year] = match.slice(1).map(Number);
@@ -85,8 +94,6 @@
 		if (day > firstOfMonth.calendar.getDaysInMonth(firstOfMonth)) return undefined;
 		return firstOfMonth.set({ day });
 	}
-
-	const SEPARATOR = /[/\-. ]/;
 
 	/**
 	 * Lay out up to 8 digits as DD/MM/YYYY. With `trailing`, a slash is also added right after a
@@ -106,7 +113,7 @@
 		if (count === 0) return 0;
 		let seen = 0;
 		for (let i = 0; i < masked.length; i++) {
-			if (/\d/.test(masked[i]) && ++seen === count) return i + 1;
+			if (DIGIT.test(masked[i]) && ++seen === count) return i + 1;
 		}
 		return masked.length;
 	}
@@ -122,15 +129,15 @@
 		data: string | null
 	): { text: string; caret: number } {
 		// A pasted ISO date (YYYY-MM-DD) is converted rather than mangled.
-		const iso = raw.trim().match(/^(\d{4})-(\d{2})-(\d{2})$/);
+		const iso = raw.trim().match(ISO_DATE);
 		if (iso) {
 			const text = `${iso[3]}/${iso[2]}/${iso[1]}`;
 			return { text, caret: text.length };
 		}
 
 		const inserting = inputType.startsWith('insert');
-		let digits = raw.replace(/\D/g, '');
-		let before = raw.slice(0, caret).replace(/\D/g, '').length;
+		let digits = raw.replace(NON_DIGITS, '');
+		let before = raw.slice(0, caret).replace(NON_DIGITS, '').length;
 
 		// Typing a separator after a single-digit day or month pads it: "1/" -> "01/".
 		if (inserting && data != null && SEPARATOR.test(data) && (before === 1 || before === 3)) {
@@ -148,9 +155,7 @@
 	}
 
 	function isInRange(date: DateValue) {
-		if (minValue && date.compare(minValue) < 0) return false;
-		if (maxValue && date.compare(maxValue) > 0) return false;
-		return true;
+		return date.compare(minDate) >= 0 && date.compare(maxDate) <= 0;
 	}
 
 	function commit(next: string | undefined) {
@@ -200,15 +205,6 @@
 		maxlength={10}
 		oninput={(e) => handleInput(e as InputEvent & { currentTarget: HTMLInputElement })}
 		onblur={normalise}
-		onkeydown={(e) => {
-			if (e.key === 'Enter') {
-				e.preventDefault();
-				normalise();
-			} else if (e.key === 'ArrowDown' && e.altKey) {
-				e.preventDefault();
-				open = true;
-			}
-		}}
 		{...restProps}
 	/>
 	<InputGroup.Addon align="inline-end">
@@ -238,8 +234,8 @@
 					bind:placeholder
 					captionLayout="dropdown"
 					{years}
-					{minValue}
-					{maxValue}
+					minValue={minDate}
+					maxValue={maxDate}
 					fixedWeeks
 					preventDeselect
 					onValueChange={(v) => {
