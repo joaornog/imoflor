@@ -36,9 +36,9 @@
 		minValue?: DateValue;
 		/** Latest selectable date. Also bounds the year grid when set. */
 		maxValue?: DateValue;
-		/** First year in the year grid when `minValue` is not set. */
+		/** First selectable year when `minValue` is not set. */
 		startYear?: number;
-		/** Last year in the year grid when `maxValue` is not set. */
+		/** Last selectable year when `maxValue` is not set. */
 		endYear?: number;
 		class?: string;
 	}
@@ -86,8 +86,12 @@
 	let committed: string | undefined = undefined;
 
 	const selected = $derived(parsePlainDate(value));
-	const firstYear = $derived(minValue?.year ?? startYear);
-	const lastYear = $derived(maxValue?.year ?? endYear);
+	// Selectable window: `minValue`/`maxValue` when given, otherwise the whole of `startYear`/`endYear`.
+	// Bounds the calendar, the year/month grids and typed dates alike.
+	const minDate = $derived<DateValue>(minValue ?? new CalendarDate(startYear, 1, 1));
+	const maxDate = $derived<DateValue>(maxValue ?? new CalendarDate(endYear, 12, 31));
+	const firstYear = $derived(minDate.year);
+	const lastYear = $derived(maxDate.year);
 
 	// Which body the popover shows; always starts on the days.
 	let view = $state<View>('days');
@@ -106,8 +110,8 @@
 	function isMonthEnabled(year: number, month: number) {
 		if (!isYearEnabled(year)) return false;
 		const first = new CalendarDate(year, month, 1);
-		if (maxValue && first.compare(maxValue) > 0) return false;
-		if (minValue && endOfMonth(first).compare(minValue) < 0) return false;
+		if (first.compare(maxDate) > 0) return false;
+		if (endOfMonth(first).compare(minDate) < 0) return false;
 		return true;
 	}
 
@@ -250,9 +254,7 @@
 	}
 
 	function isInRange(date: DateValue) {
-		if (minValue && date.compare(minValue) < 0) return false;
-		if (maxValue && date.compare(maxValue) > 0) return false;
-		return true;
+		return date.compare(minDate) >= 0 && date.compare(maxDate) <= 0;
 	}
 
 	function commit(next: string | undefined) {
@@ -348,8 +350,8 @@
 							type="single"
 							value={selected}
 							bind:placeholder
-							{minValue}
-							{maxValue}
+							minValue={minDate}
+							maxValue={maxDate}
 							locale={LOCALE}
 							weekdayFormat="short"
 							fixedWeeks
