@@ -1,6 +1,7 @@
 <script lang="ts">
 	import * as DropdownMenu from '@/shared/components/ui/dropdown-menu';
 	import type { Column } from '@tanstack/table-core';
+	import type { Tenant } from '../types';
 	import {
 		ArrowDownWideNarrow,
 		ArrowLeftToLine,
@@ -12,7 +13,7 @@
 
 	interface Props {
 		label: string;
-		column: Column<any, any>;
+		column: Column<Tenant, unknown>;
 	}
 
 	let { label, column }: Props = $props();

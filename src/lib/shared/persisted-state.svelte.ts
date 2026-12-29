@@ -21,9 +21,7 @@ export function persistedState<T>(key: PersistedStateKeyValue, initial: T) {
 	let value = $state<T>(read());
 
 	$effect(() => {
-		try {
-			localStorage.setItem(key, JSON.stringify(value));
-		} catch {}
+		localStorage.setItem(key, JSON.stringify(value));
 	});
 
 	return {
