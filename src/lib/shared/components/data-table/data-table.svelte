@@ -57,8 +57,7 @@
 	const FIXED_END = [ACTIONS_COLUMN_ID];
 	const FIXED = new Set([...FIXED_START, ...FIXED_END]);
 
-	// Icon-only submenu trigger: hides the built-in chevron.
-	const SUB_ICON_CLASS = 'size-7 justify-center p-0 [&>svg:last-child]:hidden';
+	const ICON_ITEM_CLASS = 'size-7 justify-center p-0';
 
 	const tableColumns = $derived<ColumnDef<TData>[]>(
 		columns.map((col) => {
@@ -447,6 +446,19 @@
 		dropTarget = null;
 	}
 
+	// --- Pin & sort menu: each click moves on to the next state ---
+
+	function cyclePinning(column: Column<TData>) {
+		const pinned = column.getIsPinned();
+		column.pin(pinned === false ? 'left' : pinned === 'left' ? 'right' : false);
+	}
+
+	function cycleSorting(column: Column<TData>) {
+		const sorted = column.getIsSorted();
+		if (sorted === 'desc') column.clearSorting();
+		else column.toggleSorting(sorted === 'asc');
+	}
+
 	function resetColumns() {
 		sorting.reset();
 		columnOrder.reset();
@@ -460,65 +472,42 @@
 	{@const label = getColumnLabel(column)}
 	{@const pinned = column.getIsPinned()}
 	{@const sorted = column.getIsSorted()}
+	{@const pinState =
+		pinned === 'left' ? 'pinned left' : pinned === 'right' ? 'pinned right' : 'not pinned'}
+	{@const sortState =
+		sorted === 'asc' ? 'ascending' : sorted === 'desc' ? 'descending' : 'not sorted'}
 	<div class="flex items-center gap-1 py-0.5 pl-2">
 		<span class="min-w-0 flex-1 truncate text-sm">{label}</span>
-		<DropdownMenu.Sub>
-			<DropdownMenu.SubTrigger aria-label="Pin {label}" class={SUB_ICON_CLASS}>
-				{#if pinned === 'left'}
-					<ArrowLeftToLine />
-				{:else if pinned === 'right'}
-					<ArrowRightToLine />
-				{:else}
-					<Pin class="text-muted-foreground" />
-				{/if}
-			</DropdownMenu.SubTrigger>
-			<DropdownMenu.SubContent side="bottom" align="end">
-				<DropdownMenu.RadioGroup
-					bind:value={
-						() => pinned || 'none', (v) => column.pin(v === 'left' || v === 'right' ? v : false)
-					}
-				>
-					<DropdownMenu.RadioItem value="left" closeOnSelect={false}>
-						Pin to left
-					</DropdownMenu.RadioItem>
-					<DropdownMenu.RadioItem value="right" closeOnSelect={false}>
-						Pin to right
-					</DropdownMenu.RadioItem>
-					<DropdownMenu.RadioItem value="none" closeOnSelect={false}>
-						Not pinned
-					</DropdownMenu.RadioItem>
-				</DropdownMenu.RadioGroup>
-			</DropdownMenu.SubContent>
-		</DropdownMenu.Sub>
-		<DropdownMenu.Sub>
-			<DropdownMenu.SubTrigger aria-label="Sort {label}" class={SUB_ICON_CLASS}>
-				{#if sorted === 'asc'}
-					<ArrowUpNarrowWide />
-				{:else if sorted === 'desc'}
-					<ArrowDownWideNarrow />
-				{:else}
-					<ArrowUpDown class="text-muted-foreground" />
-				{/if}
-			</DropdownMenu.SubTrigger>
-			<DropdownMenu.SubContent side="bottom" align="end">
-				<DropdownMenu.RadioGroup
-					bind:value={
-						() => sorted || 'none',
-						(v) => (v === 'none' ? column.clearSorting() : column.toggleSorting(v === 'desc'))
-					}
-				>
-					<DropdownMenu.RadioItem value="asc" closeOnSelect={false}>
-						Ascending
-					</DropdownMenu.RadioItem>
-					<DropdownMenu.RadioItem value="desc" closeOnSelect={false}>
-						Descending
-					</DropdownMenu.RadioItem>
-					<DropdownMenu.RadioItem value="none" closeOnSelect={false}>
-						Not sorted
-					</DropdownMenu.RadioItem>
-				</DropdownMenu.RadioGroup>
-			</DropdownMenu.SubContent>
-		</DropdownMenu.Sub>
+		<DropdownMenu.Item
+			aria-label="Pin {label}: {pinState}"
+			title="Pin: {pinState}"
+			class={ICON_ITEM_CLASS}
+			closeOnSelect={false}
+			onSelect={() => cyclePinning(column)}
+		>
+			{#if pinned === 'left'}
+				<ArrowLeftToLine />
+			{:else if pinned === 'right'}
+				<ArrowRightToLine />
+			{:else}
+				<Pin class="text-muted-foreground" />
+			{/if}
+		</DropdownMenu.Item>
+		<DropdownMenu.Item
+			aria-label="Sort {label}: {sortState}"
+			title="Sort: {sortState}"
+			class={ICON_ITEM_CLASS}
+			closeOnSelect={false}
+			onSelect={() => cycleSorting(column)}
+		>
+			{#if sorted === 'asc'}
+				<ArrowUpNarrowWide />
+			{:else if sorted === 'desc'}
+				<ArrowDownWideNarrow />
+			{:else}
+				<ArrowUpDown class="text-muted-foreground" />
+			{/if}
+		</DropdownMenu.Item>
 	</div>
 {/snippet}
 
