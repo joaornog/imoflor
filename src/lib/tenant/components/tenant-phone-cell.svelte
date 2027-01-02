@@ -9,6 +9,6 @@
 </script>
 
 <div class="flex flex-row items-center">
-	<Phone class="mr-2 h-4 w-4 text-muted-foreground"></Phone>
-	{phone}
+	<Phone class="mr-2 h-4 w-4 shrink-0 text-muted-foreground"></Phone>
+	<span class="truncate">{phone}</span>
 </div>

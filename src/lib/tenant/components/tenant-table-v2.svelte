@@ -20,7 +20,18 @@
 		type SortingState,
 		type VisibilityState,
 	} from '@tanstack/table-core';
-	import { Columns3Cog, GripVertical, RotateCcw, Trash2 } from 'lucide-svelte';
+	import {
+		ArrowDownWideNarrow,
+		ArrowLeftToLine,
+		ArrowRightToLine,
+		ArrowUpDown,
+		ArrowUpNarrowWide,
+		Columns3Cog,
+		GripVertical,
+		Pin,
+		RotateCcw,
+		Trash2,
+	} from 'lucide-svelte';
 	import { persistedState, PersistedStateKey } from '@/shared/persisted-state.svelte';
 	import { cn } from '@/shared/utils';
 	import type { Tenant } from '../types';
@@ -33,7 +44,10 @@
 
 	let { tenants }: Props = $props();
 
-	/** Columns that always stay at the edges: not draggable, resizable or hideable. */
+	/**
+	 * Columns that always stay at the edges (checkbox first, actions last):
+	 * not draggable, resizable or hideable, and never stretched to fill space.
+	 */
 	const FIXED_START = ['select'];
 	const FIXED_END = ['actions'];
 	const FIXED = new Set([...FIXED_START, ...FIXED_END]);
@@ -43,6 +57,9 @@
 		email: 'Email',
 		phone: 'Phone',
 	};
+
+	// Icon-only submenu trigger: hides the built-in chevron.
+	const SUB_ICON_CLASS = 'size-7 justify-center p-0 [&>svg:last-child]:hidden';
 
 	const tableColumns: ColumnDef<Tenant>[] = columns.map((col) => {
 		const id = col.id ?? ('accessorKey' in col ? String(col.accessorKey) : undefined);
@@ -76,7 +93,7 @@
 			return tenants;
 		},
 		columns: tableColumns,
-		defaultColumn: { size: 200, minSize: 80, maxSize: 600 },
+		defaultColumn: { size: 200, minSize: 80 },
 		columnResizeMode: 'onChange',
 		enableColumnResizing: true,
 		getCoreRowModel: getCoreRowModel(),
@@ -90,8 +107,9 @@
 			sorting.current = typeof updater === 'function' ? updater(sorting.current) : updater;
 		},
 		onColumnPinningChange: (updater) => {
-			columnPinning.current =
-				typeof updater === 'function' ? updater(columnPinning.current) : updater;
+			const next =
+				typeof updater === 'function' ? updater(withFixedPinning(columnPinning.current)) : updater;
+			columnPinning.current = withoutFixedPinning(next);
 		},
 		onColumnVisibilityChange: (updater) => {
 			columnVisibility.current =
@@ -101,8 +119,8 @@
 			columnOrder.current = typeof updater === 'function' ? updater(columnOrder.current) : updater;
 		},
 		onColumnSizingChange: (updater) => {
-			columnSizing.current =
-				typeof updater === 'function' ? updater(columnSizing.current) : updater;
+			const next = typeof updater === 'function' ? updater(columnSizing.current) : updater;
+			columnSizing.current = limitPinnedSizing(next);
 		},
 		state: {
 			get globalFilter() {
@@ -115,7 +133,7 @@
 				return sorting.current;
 			},
 			get columnPinning() {
-				return columnPinning.current;
+				return withFixedPinning(columnPinning.current);
 			},
 			get columnVisibility() {
 				return columnVisibility.current;
@@ -133,13 +151,123 @@
 		table.getSelectedRowModel().rows.map((row) => row.original.id)
 	);
 
+	// --- Pinning: keep checkbox first and actions last ---
+
+	// The checkbox and actions columns are always pinned, outside any user-pinned columns,
+	// so the rest of the table scrolls under them. Only user-pinned columns are persisted.
+	function withFixedPinning(pinning: ColumnPinningState): ColumnPinningState {
+		return {
+			left: [...FIXED_START, ...(pinning.left ?? [])],
+			right: [...(pinning.right ?? []), ...FIXED_END],
+		};
+	}
+
+	function withoutFixedPinning(pinning: ColumnPinningState): ColumnPinningState {
+		return {
+			left: (pinning.left ?? []).filter((id) => !FIXED.has(id)),
+			right: (pinning.right ?? []).filter((id) => !FIXED.has(id)),
+		};
+	}
+
+	// --- Widths: columns always fill the available horizontal space ---
+
+	let containerWidth = $state(0);
+
+	// All spare space goes to a single "fill" column: the last unpinned data column
+	// (or the last data column, if every one is pinned). Every other column renders
+	// at exactly its size, so resize handles follow the mouse.
+	const fillColumnId = $derived.by(() => {
+		const isData = (c: Column<Tenant>) => !FIXED.has(c.id);
+		return (
+			table.getCenterVisibleLeafColumns().findLast(isData)?.id ??
+			table.getVisibleLeafColumns().findLast(isData)?.id
+		);
+	});
+
+	// Space always left for the unpinned columns, so pinned ones can't cover them.
+	const MIN_SCROLL_WIDTH = 160;
+
+	// The most the pinned columns may take up together.
+	const maxPinnedWidth = $derived(
+		containerWidth && table.getCenterVisibleLeafColumns().length
+			? containerWidth - MIN_SCROLL_WIDTH
+			: Infinity
+	);
+
+	const columnWidths = $derived.by(() => {
+		const visible = table.getVisibleLeafColumns();
+		const widths: Record<string, number> = {};
+		for (const c of visible) widths[c.id] = c.getSize();
+
+		// If the window got narrower or a column was just pinned, shrink user-pinned
+		// columns (down to their min width) until the unpinned ones have room.
+		const pinned = visible.filter((c) => c.getIsPinned());
+		let excess = pinned.reduce((sum, c) => sum + widths[c.id], 0) - maxPinnedWidth;
+		for (const c of pinned.filter((c) => !FIXED.has(c.id)).reverse()) {
+			const cut = Math.max(0, Math.min(excess, widths[c.id] - (c.columnDef.minSize ?? 0)));
+			widths[c.id] -= cut;
+			excess -= cut;
+		}
+
+		const total = Object.values(widths).reduce((sum, w) => sum + w, 0);
+		if (fillColumnId) widths[fillColumnId] += Math.max(0, containerWidth - total);
+		return widths;
+	});
+
+	// Stops a pinned column from being resized into the unpinned columns' space.
+	function limitPinnedSizing(sizing: ColumnSizingState): ColumnSizingState {
+		const pinned = table.getVisibleLeafColumns().filter((c) => c.getIsPinned());
+		const limited = { ...sizing };
+		for (const column of pinned) {
+			const size = sizing[column.id];
+			if (size === undefined || size === columnSizing.current[column.id]) continue;
+			const others = pinned
+				.filter((c) => c.id !== column.id)
+				.reduce((sum, c) => sum + columnWidths[c.id], 0);
+			limited[column.id] = Math.max(
+				column.columnDef.minSize ?? 0,
+				Math.min(size, maxPinnedWidth - others)
+			);
+		}
+		return limited;
+	}
+
+	// Some columns render wider (fill) or narrower (pinned) than their size. Before
+	// resizing one, store its rendered width so the drag starts from its real edge.
+	function startResize(event: Event, header: Header<Tenant, unknown>) {
+		const { id } = header.column;
+		if (columnWidths[id] !== header.column.getSize()) {
+			columnSizing.current = { ...columnSizing.current, [id]: Math.round(columnWidths[id]) };
+		}
+		header.getResizeHandler()(event);
+	}
+
+	const tableWidth = $derived(Object.values(columnWidths).reduce((sum, w) => sum + w, 0));
+
+	// Sticky offsets computed from the rendered widths, not TanStack's raw sizes.
+	const stickyOffsets = $derived.by(() => {
+		const offsets: Record<string, number> = {};
+		let left = 0;
+		for (const c of table.getLeftVisibleLeafColumns()) {
+			offsets[c.id] = left;
+			left += columnWidths[c.id] ?? c.getSize();
+		}
+		let right = 0;
+		for (const c of [...table.getRightVisibleLeafColumns()].reverse()) {
+			offsets[c.id] = right;
+			right += columnWidths[c.id] ?? c.getSize();
+		}
+		return offsets;
+	});
+
 	function getColumnStyle(column: Column<Tenant>) {
-		const parts = [`width: ${column.getSize()}px`];
+		const parts = [`width: ${columnWidths[column.id] ?? column.getSize()}px`];
 		const pinned = column.getIsPinned();
+		const offset = stickyOffsets[column.id] ?? 0;
 		if (pinned === 'left') {
-			parts.push(`position: sticky; left: ${column.getStart('left')}px; z-index: 1`);
+			parts.push(`position: sticky; left: ${offset}px; z-index: 20`);
 		} else if (pinned === 'right') {
-			parts.push(`position: sticky; right: ${column.getAfter('right')}px; z-index: 1`);
+			parts.push(`position: sticky; right: ${offset}px; z-index: 20`);
 		}
 		return parts.join('; ');
 	}
@@ -148,13 +276,9 @@
 		const pinned = column.getIsPinned();
 		if (!pinned) return '';
 		return cn(
-			'bg-background',
-			pinned === 'left' &&
-				column.getIsLastColumn('left') &&
-				'shadow-[inset_-1px_0_0_var(--border)]',
-			pinned === 'right' &&
-				column.getIsFirstColumn('right') &&
-				'shadow-[inset_1px_0_0_var(--border)]'
+			'bg-background/60 backdrop-blur-sm',
+			pinned === 'left' && column.getIsLastColumn('left') && 'border-r',
+			pinned === 'right' && column.getIsFirstColumn('right') && 'border-l'
 		);
 	}
 
@@ -247,16 +371,73 @@
 		columnVisibility.current = {};
 		columnPinning.current = {};
 	}
-
-	// Headers/cells are split so an empty filler column sits between the
-	// unpinned and the right-pinned columns, absorbing any spare width.
-	function splitRight<T extends { column: Column<Tenant> }>(items: T[]) {
-		return {
-			main: items.filter((i) => i.column.getIsPinned() !== 'right'),
-			right: items.filter((i) => i.column.getIsPinned() === 'right'),
-		};
-	}
 </script>
+
+{#snippet pinAndSortRow(column: Column<Tenant>)}
+	{@const label = COLUMN_LABELS[column.id] ?? column.id}
+	{@const pinned = column.getIsPinned()}
+	{@const sorted = column.getIsSorted()}
+	<div class="flex items-center gap-1 py-0.5 pl-2">
+		<span class="min-w-0 flex-1 truncate text-sm">{label}</span>
+		<DropdownMenu.Sub>
+			<DropdownMenu.SubTrigger aria-label="Pin {label}" class={SUB_ICON_CLASS}>
+				{#if pinned === 'left'}
+					<ArrowLeftToLine />
+				{:else if pinned === 'right'}
+					<ArrowRightToLine />
+				{:else}
+					<Pin class="text-muted-foreground" />
+				{/if}
+			</DropdownMenu.SubTrigger>
+			<DropdownMenu.SubContent side="bottom" align="end">
+				<DropdownMenu.RadioGroup
+					bind:value={
+						() => pinned || 'none', (v) => column.pin(v === 'left' || v === 'right' ? v : false)
+					}
+				>
+					<DropdownMenu.RadioItem value="left" closeOnSelect={false}>
+						Pin to left
+					</DropdownMenu.RadioItem>
+					<DropdownMenu.RadioItem value="right" closeOnSelect={false}>
+						Pin to right
+					</DropdownMenu.RadioItem>
+					<DropdownMenu.RadioItem value="none" closeOnSelect={false}>
+						Not pinned
+					</DropdownMenu.RadioItem>
+				</DropdownMenu.RadioGroup>
+			</DropdownMenu.SubContent>
+		</DropdownMenu.Sub>
+		<DropdownMenu.Sub>
+			<DropdownMenu.SubTrigger aria-label="Sort {label}" class={SUB_ICON_CLASS}>
+				{#if sorted === 'asc'}
+					<ArrowUpNarrowWide />
+				{:else if sorted === 'desc'}
+					<ArrowDownWideNarrow />
+				{:else}
+					<ArrowUpDown class="text-muted-foreground" />
+				{/if}
+			</DropdownMenu.SubTrigger>
+			<DropdownMenu.SubContent side="bottom" align="end">
+				<DropdownMenu.RadioGroup
+					bind:value={
+						() => sorted || 'none',
+						(v) => (v === 'none' ? column.clearSorting() : column.toggleSorting(v === 'desc'))
+					}
+				>
+					<DropdownMenu.RadioItem value="asc" closeOnSelect={false}>
+						Ascending
+					</DropdownMenu.RadioItem>
+					<DropdownMenu.RadioItem value="desc" closeOnSelect={false}>
+						Descending
+					</DropdownMenu.RadioItem>
+					<DropdownMenu.RadioItem value="none" closeOnSelect={false}>
+						Not sorted
+					</DropdownMenu.RadioItem>
+				</DropdownMenu.RadioGroup>
+			</DropdownMenu.SubContent>
+		</DropdownMenu.Sub>
+	</div>
+{/snippet}
 
 {#snippet headerCell(header: Header<Tenant, unknown>)}
 	{@const column = header.column}
@@ -264,9 +445,10 @@
 	<Table.Head
 		style={getColumnStyle(column)}
 		class={cn(
-			'group relative border-r',
-			!FIXED.has(column.id) && 'cursor-pointer transition-colors hover:bg-muted/50',
+			'relative border-r border-b last:border-r-0',
 			getPinnedClass(column),
+			// Equal padding, so the checkbox and menu button sit in the middle.
+			FIXED.has(column.id) && 'px-0 text-center',
 			draggingId === column.id && 'opacity-50',
 			isDropTarget && dropTarget?.side === 'before' && 'shadow-[inset_2px_0_0_var(--primary)]',
 			isDropTarget && dropTarget?.side === 'after' && 'shadow-[inset_-2px_0_0_var(--primary)]'
@@ -284,7 +466,7 @@
 					tabindex="-1"
 					aria-label="Drag to reorder column"
 					draggable="true"
-					class="-ml-1 shrink-0 cursor-grab text-muted-foreground opacity-0 transition-opacity group-hover:opacity-100 active:cursor-grabbing"
+					class="-ml-1 shrink-0 cursor-grab text-muted-foreground active:cursor-grabbing"
 					ondragstart={(e) => onDragStart(e, column)}
 					ondragend={onDragEnd}
 				>
@@ -309,8 +491,8 @@
 					'hover:after:bg-primary',
 					column.getIsResizing() && 'after:bg-primary'
 				)}
-				onmousedown={header.getResizeHandler()}
-				ontouchstart={header.getResizeHandler()}
+				onmousedown={(e) => startResize(e, header)}
+				ontouchstart={(e) => startResize(e, header)}
 				ondblclick={() => column.resetSize()}
 			></div>
 		{/if}
@@ -320,7 +502,14 @@
 {#snippet bodyCell(cell: Cell<Tenant, unknown>)}
 	<Table.Cell
 		style={getColumnStyle(cell.column)}
-		class={cn('overflow-hidden text-ellipsis', getPinnedClass(cell.column))}
+		class={cn(
+			'overflow-hidden border-b text-ellipsis group-last/row:border-b-0',
+			getPinnedClass(cell.column),
+			// Pinned cells have their own background, so they repeat the row's hover and selected colors.
+			cell.column.getIsPinned() &&
+				'transition-colors group-hover/row:bg-muted/40 group-data-[state=selected]/row:bg-muted/60',
+			FIXED.has(cell.column.id) && 'px-0 text-center'
+		)}
 	>
 		<FlexRender content={cell.column.columnDef.cell} context={cell.getContext()} />
 	</Table.Cell>
@@ -336,6 +525,25 @@
 					Delete ({selectedTenantIds.length})
 				</Button>
 			{/if}
+			<DropdownMenu.Root>
+				<DropdownMenu.Trigger>
+					{#snippet child({ props })}
+						<Button {...props} variant="outline" size="sm">
+							<ArrowUpDown class="mr-2 h-4 w-4" />
+							Pin & sort
+						</Button>
+					{/snippet}
+				</DropdownMenu.Trigger>
+				<DropdownMenu.Content align="end" class="w-52">
+					<DropdownMenu.Label>Pin and sort columns</DropdownMenu.Label>
+					<DropdownMenu.Separator />
+					{#each table
+						.getAllLeafColumns()
+						.filter((c) => !FIXED.has(c.id) && c.getIsVisible()) as column (column.id)}
+						{@render pinAndSortRow(column)}
+					{/each}
+				</DropdownMenu.Content>
+			</DropdownMenu.Root>
 			<DropdownMenu.Root>
 				<DropdownMenu.Trigger>
 					{#snippet child({ props })}
@@ -365,20 +573,19 @@
 			</DropdownMenu.Root>
 		</div>
 	</div>
-	<div class="overflow-hidden rounded-md border">
+	<div class="overflow-hidden rounded-md border" bind:clientWidth={containerWidth}>
 		<Table.Root
-			style="table-layout: fixed; width: max(100%, {table.getTotalSize()}px)"
-			class={cn(table.getState().columnSizingInfo.isResizingColumn && 'select-none')}
+			style="table-layout: fixed; width: {tableWidth}px"
+			class={cn(
+				// Separate borders, so each cell keeps its dividers while pinned.
+				'border-separate border-spacing-0',
+				table.getState().columnSizingInfo.isResizingColumn && 'select-none'
+			)}
 		>
 			<Table.Header>
 				{#each table.getHeaderGroups() as headerGroup (headerGroup.id)}
-					{@const headers = splitRight(headerGroup.headers)}
 					<Table.Row class="hover:bg-transparent">
-						{#each headers.main as header (header.id)}
-							{@render headerCell(header)}
-						{/each}
-						<Table.Head class="p-0" aria-hidden="true" />
-						{#each headers.right as header (header.id)}
+						{#each headerGroup.headers as header (header.id)}
 							{@render headerCell(header)}
 						{/each}
 					</Table.Row>
@@ -386,19 +593,14 @@
 			</Table.Header>
 			<Table.Body>
 				{#each table.getRowModel().rows as row (row.id)}
-					{@const cells = splitRight(row.getVisibleCells())}
-					<Table.Row data-state={row.getIsSelected() && 'selected'}>
-						{#each cells.main as cell (cell.id)}
-							{@render bodyCell(cell)}
-						{/each}
-						<Table.Cell class="p-0" aria-hidden="true" />
-						{#each cells.right as cell (cell.id)}
+					<Table.Row class="group/row" data-state={row.getIsSelected() && 'selected'}>
+						{#each row.getVisibleCells() as cell (cell.id)}
 							{@render bodyCell(cell)}
 						{/each}
 					</Table.Row>
 				{:else}
 					<Table.Row>
-						<Table.Cell colspan={table.getVisibleLeafColumns().length + 1} class="h-24 text-center">
+						<Table.Cell colspan={table.getVisibleLeafColumns().length} class="h-24 text-center">
 							No results.
 						</Table.Cell>
 					</Table.Row>
