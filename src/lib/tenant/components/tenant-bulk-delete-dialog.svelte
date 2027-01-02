@@ -20,6 +20,7 @@
 <AlertDialog.Root bind:open>
 	<form
 		bind:this={formElement}
+		class="hidden"
 		{...deleteForm.enhance(async (f) => {
 			try {
 				if (await f.submit()) {

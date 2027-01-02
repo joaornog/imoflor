@@ -1,15 +1,19 @@
 <script lang="ts">
 	import TenantForm from '@/tenant/components/tenant-form.svelte';
-	import TenantTable from '@/tenant/components/tenant-table-v2.svelte';
+	import TenantBulkDeleteDialog from '@/tenant/components/tenant-bulk-delete-dialog.svelte';
+	import { columns } from '@/tenant/components/tenant-columns';
+	import { DataTable } from '@/shared/components/data-table';
+	import { PersistedTableKey } from '@/shared/persisted-state.svelte';
 	import PageSubtitle from '@/shared/components/page-subtitle.svelte';
 	import PageTitle from '@/shared/components/page-title.svelte';
 	import { Button } from '@/shared/components/ui/button';
 	import { Separator } from '@/shared/components/ui/separator';
-	import { CirclePlus } from 'lucide-svelte';
+	import { CirclePlus, Trash2 } from 'lucide-svelte';
 	import { getTenants } from '@/tenant/tenant.remote';
 	import Spinner from '@/shared/components/ui/spinner/spinner.svelte';
 
 	let openForm = $state(false);
+	let openBulkDelete = $state(false);
 </script>
 
 <div class="flex flex-col gap-y-6 px-4 py-6 lg:px-8">
@@ -32,7 +36,21 @@
 	<svelte:boundary>
 		{@const tenants = await getTenants()}
 
-		<TenantTable {tenants} />
+		<DataTable data={tenants} {columns} storageKey={PersistedTableKey.Tenant}>
+			{#snippet toolbarActions({ selectedRows, clearSelection })}
+				{#if selectedRows.length}
+					<Button variant="destructive" size="sm" onclick={() => (openBulkDelete = true)}>
+						<Trash2 class="mr-2 h-4 w-4" />
+						Delete ({selectedRows.length})
+					</Button>
+				{/if}
+				<TenantBulkDeleteDialog
+					bind:open={openBulkDelete}
+					tenantIds={selectedRows.map((tenant) => tenant.id)}
+					onSuccess={clearSelection}
+				/>
+			{/snippet}
+		</DataTable>
 
 		{#snippet pending()}
 			<div class="flex items-center justify-center">

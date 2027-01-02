@@ -1,6 +1,6 @@
-<script lang="ts">
-	// TEMPORARY: new version of the tenants table (column visibility, resizing, reordering).
-	// Will replace `tenant-table.svelte` once validated.
+<script lang="ts" generics="TData">
+	// Table with search, row selection, and column sorting, pinning, visibility, resizing and
+	// reordering. Columns with the ids `select` and `actions` stay pinned at the two edges.
 	import { createSvelteTable, FlexRender } from '@/shared/components/ui/data-table';
 	import { Button } from '@/shared/components/ui/button';
 	import { Input } from '@/shared/components/ui/input';
@@ -30,69 +30,60 @@
 		GripVertical,
 		Pin,
 		RotateCcw,
-		Trash2,
 	} from 'lucide-svelte';
-	import { persistedState, PersistedStateKey } from '@/shared/persisted-state.svelte';
+	import { persistedState, type PersistedTableKeyValue } from '@/shared/persisted-state.svelte';
 	import { cn } from '@/shared/utils';
-	import type { Tenant } from '../types';
-	import { columns } from './tenant-columns';
-	import TenantBulkDeleteDialog from './tenant-bulk-delete-dialog.svelte';
+	import { untrack, type Snippet } from 'svelte';
+	import { ACTIONS_COLUMN_ID, getColumnLabel, SELECT_COLUMN_ID } from './columns';
 
 	interface Props {
-		tenants: Tenant[];
+		data: TData[];
+		columns: ColumnDef<TData>[];
+		/** Prefix under which this table's column settings are saved. Unique per table. */
+		storageKey: PersistedTableKeyValue;
+		/** Extra toolbar content, such as actions on the selected rows. */
+		toolbarActions?: Snippet<[{ selectedRows: TData[]; clearSelection: () => void }]>;
 	}
 
-	let { tenants }: Props = $props();
+	let { data, columns, storageKey, toolbarActions }: Props = $props();
 
 	/**
 	 * Columns that always stay at the edges (checkbox first, actions last):
 	 * not draggable, resizable or hideable, and never stretched to fill space.
 	 */
-	const FIXED_START = ['select'];
-	const FIXED_END = ['actions'];
+	const FIXED_START = [SELECT_COLUMN_ID];
+	const FIXED_END = [ACTIONS_COLUMN_ID];
 	const FIXED = new Set([...FIXED_START, ...FIXED_END]);
-
-	const COLUMN_LABELS: Record<string, string> = {
-		name: 'Name',
-		email: 'Email',
-		phone: 'Phone',
-	};
 
 	// Icon-only submenu trigger: hides the built-in chevron.
 	const SUB_ICON_CLASS = 'size-7 justify-center p-0 [&>svg:last-child]:hidden';
 
-	const tableColumns: ColumnDef<Tenant>[] = columns.map((col) => {
-		const id = col.id ?? ('accessorKey' in col ? String(col.accessorKey) : undefined);
-		return id && FIXED.has(id) ? { ...col, enableResizing: false, enableHiding: false } : col;
-	});
+	const tableColumns = $derived<ColumnDef<TData>[]>(
+		columns.map((col) => {
+			const id = col.id ?? ('accessorKey' in col ? String(col.accessorKey) : undefined);
+			return id && FIXED.has(id) ? { ...col, enableResizing: false, enableHiding: false } : col;
+		})
+	);
 
 	let globalFilter = $state<string>('');
 	let rowSelection = $state<Record<string, boolean>>({});
-	let openBulkDelete = $state(false);
 
-	const sorting = persistedState<SortingState>(PersistedStateKey.TenantTableSorting, []);
-	const columnPinning = persistedState<ColumnPinningState>(
-		PersistedStateKey.TenantTableColumnPinning,
-		{}
-	);
-	const columnVisibility = persistedState<VisibilityState>(
-		PersistedStateKey.TenantTableColumnVisibility,
-		{}
-	);
-	const columnOrder = persistedState<ColumnOrderState>(
-		PersistedStateKey.TenantTableColumnOrder,
-		[]
-	);
-	const columnSizing = persistedState<ColumnSizingState>(
-		PersistedStateKey.TenantTableColumnSizing,
-		{}
-	);
+	// The key is only read once, when the table is created.
+	const key = untrack(() => storageKey);
+
+	const sorting = persistedState<SortingState>(`${key}:sorting`, []);
+	const columnPinning = persistedState<ColumnPinningState>(`${key}:column-pinning`, {});
+	const columnVisibility = persistedState<VisibilityState>(`${key}:column-visibility`, {});
+	const columnOrder = persistedState<ColumnOrderState>(`${key}:column-order`, []);
+	const columnSizing = persistedState<ColumnSizingState>(`${key}:column-sizing`, {});
 
 	const table = createSvelteTable({
 		get data() {
-			return tenants;
+			return data;
 		},
-		columns: tableColumns,
+		get columns() {
+			return tableColumns;
+		},
 		defaultColumn: { size: 200, minSize: 80 },
 		columnResizeMode: 'onChange',
 		enableColumnResizing: true,
@@ -147,9 +138,8 @@
 		},
 	});
 
-	const selectedTenantIds = $derived(
-		table.getSelectedRowModel().rows.map((row) => row.original.id)
-	);
+	const selectedRows = $derived(table.getSelectedRowModel().rows.map((row) => row.original));
+	const clearSelection = () => table.resetRowSelection(true);
 
 	// --- Pinning: keep checkbox first and actions last ---
 
@@ -177,7 +167,7 @@
 	// (or the last data column, if every one is pinned). Every other column renders
 	// at exactly its size, so resize handles follow the mouse.
 	const fillColumnId = $derived.by(() => {
-		const isData = (c: Column<Tenant>) => !FIXED.has(c.id);
+		const isData = (c: Column<TData>) => !FIXED.has(c.id);
 		return (
 			table.getCenterVisibleLeafColumns().findLast(isData)?.id ??
 			table.getVisibleLeafColumns().findLast(isData)?.id
@@ -234,7 +224,7 @@
 
 	// Some columns render wider (fill) or narrower (pinned) than their size. Before
 	// resizing one, store its rendered width so the drag starts from its real edge.
-	function startResize(event: Event, header: Header<Tenant, unknown>) {
+	function startResize(event: Event, header: Header<TData, unknown>) {
 		const { id } = header.column;
 		if (columnWidths[id] !== header.column.getSize()) {
 			columnSizing.current = { ...columnSizing.current, [id]: Math.round(columnWidths[id]) };
@@ -260,7 +250,7 @@
 		return offsets;
 	});
 
-	function getColumnStyle(column: Column<Tenant>) {
+	function getColumnStyle(column: Column<TData>) {
 		const parts = [`width: ${columnWidths[column.id] ?? column.getSize()}px`];
 		const pinned = column.getIsPinned();
 		const offset = stickyOffsets[column.id] ?? 0;
@@ -272,7 +262,7 @@
 		return parts.join('; ');
 	}
 
-	function getPinnedClass(column: Column<Tenant>) {
+	function getPinnedClass(column: Column<TData>) {
 		const pinned = column.getIsPinned();
 		if (!pinned) return '';
 		return cn(
@@ -289,11 +279,11 @@
 	let draggingId = $state<string | null>(null);
 	let dropTarget = $state<{ id: string; side: DropSide } | null>(null);
 
-	function canDrag(column: Column<Tenant>) {
+	function canDrag(column: Column<TData>) {
 		return !FIXED.has(column.id);
 	}
 
-	function canDropOn(column: Column<Tenant>) {
+	function canDropOn(column: Column<TData>) {
 		if (!draggingId || draggingId === column.id || FIXED.has(column.id)) return false;
 		// Only reorder within the same region (left-pinned / center / right-pinned).
 		return table.getColumn(draggingId)?.getIsPinned() === column.getIsPinned();
@@ -332,7 +322,7 @@
 		];
 	}
 
-	function onDragStart(event: DragEvent, column: Column<Tenant>) {
+	function onDragStart(event: DragEvent, column: Column<TData>) {
 		draggingId = column.id;
 		if (!event.dataTransfer) return;
 		event.dataTransfer.effectAllowed = 'move';
@@ -341,7 +331,7 @@
 		if (th) event.dataTransfer.setDragImage(th, 16, th.offsetHeight / 2);
 	}
 
-	function onDragOver(event: DragEvent, column: Column<Tenant>) {
+	function onDragOver(event: DragEvent, column: Column<TData>) {
 		if (!canDropOn(column)) return;
 		event.preventDefault();
 		if (event.dataTransfer) event.dataTransfer.dropEffect = 'move';
@@ -352,7 +342,7 @@
 		}
 	}
 
-	function onDrop(event: DragEvent, column: Column<Tenant>) {
+	function onDrop(event: DragEvent, column: Column<TData>) {
 		event.preventDefault();
 		if (draggingId && dropTarget?.id === column.id) {
 			moveColumn(draggingId, column.id, dropTarget.side);
@@ -373,8 +363,8 @@
 	}
 </script>
 
-{#snippet pinAndSortRow(column: Column<Tenant>)}
-	{@const label = COLUMN_LABELS[column.id] ?? column.id}
+{#snippet pinAndSortRow(column: Column<TData>)}
+	{@const label = getColumnLabel(column)}
 	{@const pinned = column.getIsPinned()}
 	{@const sorted = column.getIsSorted()}
 	<div class="flex items-center gap-1 py-0.5 pl-2">
@@ -439,7 +429,7 @@
 	</div>
 {/snippet}
 
-{#snippet headerCell(header: Header<Tenant, unknown>)}
+{#snippet headerCell(header: Header<TData, unknown>)}
 	{@const column = header.column}
 	{@const isDropTarget = dropTarget?.id === column.id}
 	<Table.Head
@@ -486,7 +476,7 @@
 				aria-orientation="vertical"
 				aria-label="Resize column"
 				class={cn(
-					'absolute top-0 -right-[3px] z-10 h-full w-[6px] cursor-col-resize touch-none select-none',
+					'absolute top-0 -right-0.75 z-10 h-full w-1.5 cursor-col-resize touch-none select-none',
 					'after:absolute after:inset-y-0 after:left-1/2 after:w-px after:-translate-x-1/2 after:transition-colors',
 					'hover:after:bg-primary',
 					column.getIsResizing() && 'after:bg-primary'
@@ -499,7 +489,7 @@
 	</Table.Head>
 {/snippet}
 
-{#snippet bodyCell(cell: Cell<Tenant, unknown>)}
+{#snippet bodyCell(cell: Cell<TData, unknown>)}
 	<Table.Cell
 		style={getColumnStyle(cell.column)}
 		class={cn(
@@ -517,14 +507,9 @@
 
 <div class="flex flex-col gap-y-4">
 	<div class="flex flex-row items-center justify-between gap-2">
-		<Input placeholder="Search..." bind:value={globalFilter} class="w-[150px] lg:w-[250px]" />
+		<Input placeholder="Search..." bind:value={globalFilter} class="w-37.5 lg:w-62.5" />
 		<div class="flex items-center gap-2">
-			{#if selectedTenantIds.length}
-				<Button variant="destructive" size="sm" onclick={() => (openBulkDelete = true)}>
-					<Trash2 class="mr-2 h-4 w-4" />
-					Delete ({selectedTenantIds.length})
-				</Button>
-			{/if}
+			{@render toolbarActions?.({ selectedRows, clearSelection })}
 			<DropdownMenu.Root>
 				<DropdownMenu.Trigger>
 					{#snippet child({ props })}
@@ -561,7 +546,7 @@
 							closeOnSelect={false}
 							bind:checked={() => column.getIsVisible(), (v) => column.toggleVisibility(!!v)}
 						>
-							{COLUMN_LABELS[column.id] ?? column.id}
+							{getColumnLabel(column)}
 						</DropdownMenu.CheckboxItem>
 					{/each}
 					<DropdownMenu.Separator />
@@ -609,9 +594,3 @@
 		</Table.Root>
 	</div>
 </div>
-
-<TenantBulkDeleteDialog
-	bind:open={openBulkDelete}
-	tenantIds={selectedTenantIds}
-	onSuccess={() => table.toggleAllPageRowsSelected(false)}
-/>

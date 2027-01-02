@@ -1,10 +1,14 @@
 export const PersistedStateKey = {
 	TenantTableSorting: 'tenant-table:sorting',
 	TenantTableColumnPinning: 'tenant-table:column-pinning',
-	TenantTableColumnVisibility: 'tenant-table:column-visibility',
-	TenantTableColumnOrder: 'tenant-table:column-order',
-	TenantTableColumnSizing: 'tenant-table:column-sizing',
 };
+
+/** Prefixes for the column settings saved by each `DataTable`. */
+export const PersistedTableKey = {
+	Tenant: 'tenant-table',
+} as const;
+
+export type PersistedTableKeyValue = (typeof PersistedTableKey)[keyof typeof PersistedTableKey];
 
 type PersistedStateKeyValue = (typeof PersistedStateKey)[keyof typeof PersistedStateKey];
 
