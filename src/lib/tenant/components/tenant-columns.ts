@@ -9,11 +9,11 @@ import TenantPhoneCell from './tenant-phone-cell.svelte';
 export const columns: ColumnDef<Tenant>[] = [
 	selectColumn(),
 	dataColumn('name', 'Name'),
-	dataColumn('email', 'Email', ({ row }) =>
-		renderComponent(TenantEmailCell, { email: row.original.email })
-	),
-	dataColumn('phone', 'Phone', ({ row }) =>
-		renderComponent(TenantPhoneCell, { phone: row.original.phone })
-	),
+	dataColumn('email', 'Email', {
+		cell: ({ row }) => renderComponent(TenantEmailCell, { email: row.original.email }),
+	}),
+	dataColumn('phone', 'Phone', {
+		cell: ({ row }) => renderComponent(TenantPhoneCell, { phone: row.original.phone }),
+	}),
 	actionsColumn(({ row }) => renderComponent(TenantActions, { tenant: row.original })),
 ];

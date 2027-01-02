@@ -24,16 +24,18 @@ export function persistedState<T>(key: PersistedStateKeyValue, initial: T) {
 
 	let value = $state<T>(read());
 
-	$effect(() => {
-		localStorage.setItem(key, JSON.stringify(value));
-	});
-
 	return {
 		get current() {
 			return value;
 		},
+		// Only saved when set, so that `initial` applies until the user changes something.
 		set current(v: T) {
 			value = v;
+			localStorage.setItem(key, JSON.stringify(v));
+		},
+		reset() {
+			value = initial;
+			localStorage.removeItem(key);
 		},
 	};
 }

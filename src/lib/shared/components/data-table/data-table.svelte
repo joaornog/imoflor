@@ -41,11 +41,13 @@
 		columns: ColumnDef<TData>[];
 		/** Prefix under which this table's column settings are saved. Unique per table. */
 		storageKey: PersistedTableKeyValue;
+		/** Sorting and pinning used until the user changes them, and after a reset. */
+		initialState?: { sorting?: SortingState; columnPinning?: ColumnPinningState };
 		/** Extra toolbar content, such as actions on the selected rows. */
 		toolbarActions?: Snippet<[{ selectedRows: TData[]; clearSelection: () => void }]>;
 	}
 
-	let { data, columns, storageKey, toolbarActions }: Props = $props();
+	let { data, columns, storageKey, initialState, toolbarActions }: Props = $props();
 
 	/**
 	 * Columns that always stay at the edges (checkbox first, actions last):
@@ -68,14 +70,22 @@
 	let globalFilter = $state<string>('');
 	let rowSelection = $state<Record<string, boolean>>({});
 
-	// The key is only read once, when the table is created.
+	// The key and initial state are only read once, when the table is created.
 	const key = untrack(() => storageKey);
+	const initial = untrack(() => initialState);
 
-	const sorting = persistedState<SortingState>(`${key}:sorting`, []);
-	const columnPinning = persistedState<ColumnPinningState>(`${key}:column-pinning`, {});
+	const sorting = persistedState<SortingState>(`${key}:sorting`, initial?.sorting ?? []);
+	const columnPinning = persistedState<ColumnPinningState>(
+		`${key}:column-pinning`,
+		initial?.columnPinning ?? {}
+	);
 	const columnVisibility = persistedState<VisibilityState>(`${key}:column-visibility`, {});
 	const columnOrder = persistedState<ColumnOrderState>(`${key}:column-order`, []);
 	const columnSizing = persistedState<ColumnSizingState>(`${key}:column-sizing`, {});
+
+	// Column widths fitted to the content. Widths the user has set take precedence.
+	let fittedSizing = $state<ColumnSizingState>({});
+	const effectiveSizing = $derived({ ...fittedSizing, ...columnSizing.current });
 
 	const table = createSvelteTable({
 		get data() {
@@ -110,8 +120,18 @@
 			columnOrder.current = typeof updater === 'function' ? updater(columnOrder.current) : updater;
 		},
 		onColumnSizingChange: (updater) => {
-			const next = typeof updater === 'function' ? updater(columnSizing.current) : updater;
-			columnSizing.current = limitPinnedSizing(next);
+			const previous = effectiveSizing;
+			const next = limitPinnedSizing(
+				typeof updater === 'function' ? updater(previous) : updater,
+				previous
+			);
+			// Save only what changed, not the fitted widths.
+			const saved = { ...columnSizing.current };
+			for (const id of Object.keys({ ...previous, ...next })) {
+				if (!(id in next)) delete saved[id];
+				else if (next[id] !== previous[id]) saved[id] = next[id];
+			}
+			columnSizing.current = saved;
 		},
 		state: {
 			get globalFilter() {
@@ -133,13 +153,82 @@
 				return columnOrder.current;
 			},
 			get columnSizing() {
-				return columnSizing.current;
+				return effectiveSizing;
 			},
 		},
 	});
 
 	const selectedRows = $derived(table.getSelectedRowModel().rows.map((row) => row.original));
 	const clearSelection = () => table.resetRowSelection(true);
+
+	// --- Initial widths: fit each column to its widest cell ---
+
+	const MAX_FITTED_WIDTH = 320;
+	// Cell padding and border.
+	const CELL_EXTRA_WIDTH = 18;
+	// The sort arrow and its gap, which only show once a column is sorted.
+	const SORT_ICON_WIDTH = 20;
+
+	let tableElement = $state<HTMLTableElement | null>(null);
+
+	const visibleColumnIds = $derived(
+		table
+			.getVisibleLeafColumns()
+			.map((c) => c.id)
+			.sort()
+			.join()
+	);
+
+	// Measures a copy of the content, as the original is truncated to the column's width.
+	function getContentWidth(element: Element, measurer: HTMLElement) {
+		const nodes = element.tagName === 'TD' ? Array.from(element.childNodes) : [element];
+		measurer.replaceChildren(...nodes.map((node) => node.cloneNode(true)));
+		return measurer.getBoundingClientRect().width;
+	}
+
+	function hasExplicitSize(id: string) {
+		return columns.some(
+			(c) => c.size !== undefined && (c.id ?? ('accessorKey' in c && c.accessorKey)) === id
+		);
+	}
+
+	function fitColumns(tableNode: HTMLTableElement) {
+		const measurer = document.createElement('div');
+		measurer.className = 'invisible absolute w-max text-sm whitespace-nowrap';
+		document.body.append(measurer);
+
+		const fitted: ColumnSizingState = {};
+		for (const column of table.getVisibleLeafColumns()) {
+			// Columns given an explicit size keep it.
+			if (FIXED.has(column.id) || hasExplicitSize(column.id)) continue;
+
+			let widest = 0;
+			for (const element of tableNode.querySelectorAll(`[data-fit="${CSS.escape(column.id)}"]`)) {
+				const isHeader = element.tagName !== 'TD';
+				measurer.classList.toggle('font-medium', isHeader);
+				const sortIcon = isHeader && !column.getIsSorted() ? SORT_ICON_WIDTH : 0;
+				widest = Math.max(widest, getContentWidth(element, measurer) + sortIcon);
+			}
+			fitted[column.id] = Math.min(
+				MAX_FITTED_WIDTH,
+				Math.max(column.columnDef.minSize ?? 0, Math.ceil(widest) + CELL_EXTRA_WIDTH)
+			);
+		}
+
+		measurer.remove();
+		fittedSizing = fitted;
+	}
+
+	$effect(() => {
+		// Fit again when the data or the visible columns change, but not while searching,
+		// so that widths don't jump as rows are filtered out.
+		void [data, visibleColumnIds];
+		const tableNode = tableElement;
+		if (!tableNode || globalFilter) return;
+		untrack(() => fitColumns(tableNode));
+		// Text is measured again once the web font has loaded.
+		document.fonts.ready.then(() => tableNode.isConnected && fitColumns(tableNode));
+	});
 
 	// --- Pinning: keep checkbox first and actions last ---
 
@@ -205,12 +294,15 @@
 	});
 
 	// Stops a pinned column from being resized into the unpinned columns' space.
-	function limitPinnedSizing(sizing: ColumnSizingState): ColumnSizingState {
+	function limitPinnedSizing(
+		sizing: ColumnSizingState,
+		previous: ColumnSizingState
+	): ColumnSizingState {
 		const pinned = table.getVisibleLeafColumns().filter((c) => c.getIsPinned());
 		const limited = { ...sizing };
 		for (const column of pinned) {
 			const size = sizing[column.id];
-			if (size === undefined || size === columnSizing.current[column.id]) continue;
+			if (size === undefined || size === previous[column.id]) continue;
 			const others = pinned
 				.filter((c) => c.id !== column.id)
 				.reduce((sum, c) => sum + columnWidths[c.id], 0);
@@ -356,10 +448,11 @@
 	}
 
 	function resetColumns() {
-		columnOrder.current = [];
-		columnSizing.current = {};
-		columnVisibility.current = {};
-		columnPinning.current = {};
+		sorting.reset();
+		columnOrder.reset();
+		columnSizing.reset();
+		columnVisibility.reset();
+		columnPinning.reset();
 	}
 </script>
 
@@ -449,7 +542,7 @@
 		}}
 		ondrop={(e) => onDrop(e, column)}
 	>
-		<div class="flex items-center gap-1 overflow-hidden">
+		<div class="flex items-center gap-1 overflow-hidden" data-fit={column.id}>
 			{#if canDrag(column)}
 				<span
 					role="button"
@@ -491,6 +584,7 @@
 
 {#snippet bodyCell(cell: Cell<TData, unknown>)}
 	<Table.Cell
+		data-fit={cell.column.id}
 		style={getColumnStyle(cell.column)}
 		class={cn(
 			'overflow-hidden border-b text-ellipsis group-last/row:border-b-0',
@@ -560,6 +654,7 @@
 	</div>
 	<div class="overflow-hidden rounded-md border" bind:clientWidth={containerWidth}>
 		<Table.Root
+			bind:ref={tableElement}
 			style="table-layout: fixed; width: {tableWidth}px"
 			class={cn(
 				// Separate borders, so each cell keeps its dividers while pinned.
